@@ -41,7 +41,8 @@ PDF_DATE = "D:20261127093000+00'00'"
 FIXTURES = Path(__file__).parent / "fixtures"
 FIXTURE_FILES = {
     "01_Pemeriksaan_Lab_Word.pdf": {"xref": "hybrid", "version_added": False},
-    "02_Surat_Chrome.pdf": {"xref": "table", "version_added": True},
+    "02_Surat_Chrome.pdf": {"xref": "table", "version_added": False},
+    "03_Surat_Chrome_xrefstream.pdf": {"xref": "stream", "version_added": False},
 }
 TEAM_NAMES = ("della", "embun", "nayla", "nuha")
 
@@ -326,9 +327,16 @@ class MetadataAndVersionTests(unittest.TestCase):
         self.assertNotIn(b"/Info", prepared)
         self.assertNotIn(b"/ModDate", prepared)
 
-    def test_version_raised_for_old_header(self):
+    def test_version_not_added_when_update_uses_xref_table(self):
         original = make_pdf(header="%PDF-1.3")
         prepared, _ = prepare(original)
+        root = PdfReader(io.BytesIO(prepared)).trailer["/Root"]
+        self.assertNotIn("/Version", root)
+
+    def test_version_raised_for_old_xref_stream_pdf(self):
+        pdf = (FIXTURES / "03_Surat_Chrome_xrefstream.pdf").read_bytes()
+        old_header = pdf.replace(b"%PDF-1.5", b"%PDF-1.4", 1)
+        prepared, _ = prepare(old_header)
         root = PdfReader(io.BytesIO(prepared)).trailer["/Root"]
         self.assertEqual(root["/Version"], "/1.5")
 
@@ -592,7 +600,7 @@ class FixtureTests(unittest.TestCase):
                     len(reader.pages), len(PdfReader(io.BytesIO(pdf)).pages)
                 )
 
-    def test_version_only_added_below_1_5(self):
+    def test_version_only_added_for_old_xref_stream_pdfs(self):
         for name, expected, pdf in self.fixtures:
             with self.subTest(fixture=name):
                 prepared, _ = prepare(pdf)
@@ -640,6 +648,151 @@ class FixtureTests(unittest.TestCase):
                 text = " ".join(values).lower()
                 for team_name in TEAM_NAMES:
                     self.assertNotIn(team_name, text)
+
+def last_startxref(pdf):
+    return int(re.findall(rb"startxref\s+(\d+)", pdf)[-1])
+
+
+def parse_update_table(prepared, original_length):
+    """Return (entries, trailer_bytes) of the classic xref in the update."""
+    xref_at = last_startxref(prepared)
+    section = prepared[xref_at:]
+    lines = section.split(b"\n")
+    entries = {}
+    position = 1
+    while not lines[position].startswith(b"trailer"):
+        start, count = (int(n) for n in lines[position].split())
+        position += 1
+        for number in range(start, start + count):
+            entries[number] = lines[position] + b"\n"
+            position += 1
+    trailer = section[section.index(b"trailer"):section.index(b"startxref")]
+    return xref_at, entries, trailer
+
+
+def highest_object_number(pdf):
+    reader = PdfReader(io.BytesIO(pdf))
+    numbers = set(reader.xref_objStm)
+    for table in reader.xref.values():
+        numbers.update(table)
+    return max(numbers)
+
+
+class UpdateXrefTests(unittest.TestCase):
+    TABLE_FIXTURES = ("01_Pemeriksaan_Lab_Word.pdf", "02_Surat_Chrome.pdf")
+    STREAM_FIXTURE = "03_Surat_Chrome_xrefstream.pdf"
+
+    def table_cases(self):
+        cases = [("pypdf", make_pdf(title="Dummy"))]
+        for name in self.TABLE_FIXTURES:
+            cases.append((name, (FIXTURES / name).read_bytes()))
+        return cases
+
+    def test_update_uses_classic_xref_table(self):
+        for name, pdf in self.table_cases():
+            with self.subTest(pdf=name):
+                prepared, _ = prepare(pdf)
+                appended = prepared[len(pdf):]
+                xref_at = last_startxref(prepared)
+
+                self.assertGreaterEqual(xref_at, len(pdf))
+                self.assertTrue(prepared.startswith(b"xref\n", xref_at))
+                self.assertNotRegex(appended, rb"/Type\s*/XRef\b")
+                self.assertTrue(prepared.endswith(b"%%EOF\n"))
+
+    def test_table_entries_point_to_objects(self):
+        for name, pdf in self.table_cases():
+            with self.subTest(pdf=name):
+                prepared, _ = prepare(pdf)
+                _, entries, _ = parse_update_table(prepared, len(pdf))
+
+                self.assertTrue(entries)
+                for number, entry in entries.items():
+                    self.assertEqual(len(entry), 20)
+                    self.assertRegex(entry, rb"\A\d{10} 00000 n \n\Z")
+                    offset = int(entry[:10])
+                    self.assertGreaterEqual(offset, len(pdf))
+                    self.assertRegex(
+                        prepared[offset:offset + 20],
+                        rb"\A%d 0 obj\b" % number,
+                    )
+
+    def test_table_trailer_size_and_entries(self):
+        for name, pdf in self.table_cases():
+            with self.subTest(pdf=name):
+                prepared, _ = prepare(pdf)
+                _, _, trailer = parse_update_table(prepared, len(pdf))
+                size = int(re.search(rb"/Size (\d+)", trailer).group(1))
+                prev = int(re.search(rb"/Prev (\d+)", trailer).group(1))
+
+                self.assertEqual(size, 1 + highest_object_number(prepared))
+                self.assertEqual(prev, last_startxref(pdf))
+                self.assertNotIn(b"/XRefStm", trailer)
+
+                before = PdfReader(io.BytesIO(pdf)).trailer
+                after = PdfReader(io.BytesIO(prepared)).trailer
+                self.assertEqual(
+                    after.raw_get("/Root").idnum, before.raw_get("/Root").idnum
+                )
+                self.assertEqual("/Info" in trailer.decode("latin-1"),
+                                 "/Info" in before)
+                if "/ID" in before:
+                    self.assertEqual(list(after["/ID"]), list(before["/ID"]))
+
+    def test_no_info_written_when_original_has_none(self):
+        writer = _blank_writer()
+        writer._info = None
+        original = _to_bytes(writer)
+        prepared, _ = prepare(original)
+        _, _, trailer = parse_update_table(prepared, len(original))
+        self.assertNotIn(b"/Info", trailer)
+
+    def test_xref_stream_pdf_keeps_stream_and_lists_itself(self):
+        pdf = (FIXTURES / self.STREAM_FIXTURE).read_bytes()
+        prepared, _ = prepare(pdf)
+        xref_at = last_startxref(prepared)
+        header = re.match(rb"(\d+) 0 obj", prepared[xref_at:])
+
+        self.assertIsNotNone(header)
+        self.assertNotRegex(prepared[len(pdf):], rb"(?m)^xref\s")
+
+        number = int(header.group(1))
+        reader = PdfReader(io.BytesIO(prepared))
+        xref = reader.get_object(number)
+        self.assertEqual(xref["/Type"], "/XRef")
+        self.assertEqual(int(xref["/Size"]), number + 1)
+        self.assertEqual(int(xref["/Size"]), 1 + highest_object_number(prepared))
+        self.assertEqual(int(xref["/Prev"]), last_startxref(pdf))
+
+        widths = [int(w) for w in xref["/W"]]
+        index = [int(n) for n in xref["/Index"]]
+        data = xref.get_data()
+        row = sum(widths)
+        position = 0
+        listed = {}
+        for start, count in zip(index[0::2], index[1::2]):
+            for entry in range(start, start + count):
+                fields = data[position:position + row]
+                position += row
+                offset = int.from_bytes(fields[1:1 + widths[1]], "big")
+                listed[entry] = offset
+        self.assertEqual(position, len(data))
+        self.assertEqual(listed[number], xref_at)
+        for entry, offset in listed.items():
+            with self.subTest(object=entry):
+                self.assertRegex(
+                    prepared[offset:offset + 20], rb"\A%d 0 obj\b" % entry
+                )
+
+    def test_original_bytes_unchanged_for_all_fixtures(self):
+        for name in self.TABLE_FIXTURES + (self.STREAM_FIXTURE,):
+            with self.subTest(fixture=name):
+                pdf = (FIXTURES / name).read_bytes()
+                prepared, byte_range = prepare(pdf)
+                signed = embed_signature(prepared, byte_range, os.urandom(2000))
+                self.assertTrue(signed.startswith(pdf))
+                self.assertEqual(byte_range[2] + byte_range[3], len(signed))
+
 
 USER_ID = 7
 PASSWORD = "dummy-password"
