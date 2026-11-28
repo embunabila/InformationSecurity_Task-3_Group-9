@@ -14,7 +14,9 @@ from pypdf.generic import (
     DictionaryObject,
     NameObject,
     NumberObject,
+    StreamObject,
     TextStringObject,
+    read_object,
 )
 
 from share_errors import AlreadySignedError, InvalidPdfError, KeyExpiredError
@@ -33,6 +35,11 @@ WIDGET_FLAGS = 132  # Print + Locked
 SIG_FLAGS = 3  # SignaturesExist + AppendOnly
 XREF_STREAM_VERSION = (1, 5)
 MAX_FIELD_DEPTH = 32
+XREF_STREAM_WIDTHS = (1, 4, 1)
+TRAILER_KEYS = ("/Root", "/Info", "/ID", "/Prev")
+
+_STARTXREF = re.compile(rb"startxref\s+(\d+)")
+_OBJECT_HEADER = re.compile(rb"(\d+)\s+(\d+)\s+obj\b")
 
 _PDF_READ_ERRORS = (
     PyPdfError,
@@ -180,7 +187,26 @@ def _contents_placeholder():
     return ByteStringObject(b"\x00" * CONTENTS_SIZE)
 
 
-def _add_signature_objects(writer, reader, signer_name, signing_time):
+def _last_xref_kind(pdf_bytes):
+    """Return "table" or "stream" for the last cross-reference section."""
+    matches = list(_STARTXREF.finditer(pdf_bytes))
+    if not matches:
+        raise InvalidPdfError("The PDF has no startxref.")
+
+    offset = int(matches[-1].group(1))
+    if offset >= len(pdf_bytes):
+        raise InvalidPdfError("The PDF cross-reference offset is invalid.")
+
+    if pdf_bytes.startswith(b"xref", offset):
+        return "table"
+    if _OBJECT_HEADER.match(pdf_bytes, offset):
+        return "stream"
+
+    raise InvalidPdfError("The PDF cross-reference offset is invalid.")
+
+
+def _add_signature_objects(writer, reader, signer_name, signing_time,
+                           xref_kind):
     root = writer.root_object
     page = writer.pages[0]
 
@@ -267,11 +293,156 @@ def _add_signature_objects(writer, reader, signer_name, signing_time):
         catalog_version = _parse_version(root["/Version"])
 
     needs_version = (
-        header_version is None or header_version < XREF_STREAM_VERSION
-    ) and (catalog_version is None or catalog_version < XREF_STREAM_VERSION)
+        xref_kind == "stream"
+        and (header_version is None or header_version < XREF_STREAM_VERSION)
+        and (catalog_version is None or catalog_version < XREF_STREAM_VERSION)
+    )
 
     if needs_version:
         root[NameObject("/Version")] = NameObject("/1.5")
+
+
+def _read_update_xref_stream(prepared, original_length):
+    """Parse the xref stream pypdf wrote and check every entry."""
+    matches = list(_STARTXREF.finditer(prepared, original_length))
+    if len(matches) != 1:
+        raise RuntimeError("The update must have exactly one startxref.")
+
+    xref_at = int(matches[0].group(1))
+    header = _OBJECT_HEADER.match(prepared, xref_at)
+    if xref_at < original_length or header is None:
+        raise RuntimeError("Unexpected cross-reference in the update.")
+
+    stream = io.BytesIO(prepared)
+    stream.seek(header.end())
+    xref = read_object(stream, PdfReader(io.BytesIO(prepared)))
+
+    if not isinstance(xref, StreamObject) or xref.get("/Type") != "/XRef":
+        raise RuntimeError("Unexpected cross-reference in the update.")
+
+    widths = [int(width) for width in xref["/W"]]
+    index = [int(number) for number in xref.get("/Index", [0, xref["/Size"]])]
+    data = xref.get_data()
+    row_size = sum(widths)
+
+    entries = {}
+    position = 0
+    for start, count in zip(index[0::2], index[1::2]):
+        for number in range(start, start + count):
+            row = data[position:position + row_size]
+            position += row_size
+            fields = []
+            cursor = 0
+            for width in widths:
+                fields.append(int.from_bytes(row[cursor:cursor + width], "big"))
+                cursor += width
+            kind = fields[0] if widths[0] else 1
+            offset, generation = fields[1], fields[2]
+
+            object_header = _OBJECT_HEADER.match(prepared, offset)
+            if (
+                kind != 1
+                or generation != 0
+                or not original_length <= offset < xref_at
+                or object_header is None
+                or int(object_header.group(1)) != number
+                or int(object_header.group(2)) != 0
+            ):
+                raise RuntimeError("Unexpected entry in the update xref.")
+            entries[number] = offset
+
+    if position != len(data) or not entries:
+        raise RuntimeError("Unexpected entry in the update xref.")
+
+    trailer = {
+        key: xref.raw_get(key) for key in TRAILER_KEYS if key in xref
+    }
+    if "/Root" not in trailer or "/Prev" not in trailer:
+        raise RuntimeError("The update xref has no /Root or /Prev.")
+
+    return xref_at, int(header.group(1)), entries, trailer
+
+
+def _subsections(numbers):
+    groups = []
+    for number in sorted(numbers):
+        if groups and number == groups[-1][-1] + 1:
+            groups[-1].append(number)
+        else:
+            groups.append([number])
+    return groups
+
+
+def _trailer_dict(size, trailer, extra=None):
+    values = {NameObject("/Size"): NumberObject(size)}
+    for key in TRAILER_KEYS:
+        if key in trailer:
+            values[NameObject(key)] = trailer[key]
+    values.update(extra or {})
+    return DictionaryObject(values)
+
+
+def _rewrite_update_xref(prepared, original_length, previous_size, xref_kind):
+    """Replace pypdf's update xref stream with a complete one.
+
+    Table mode: classic xref table + trailer. Stream mode: an xref stream
+    that also lists itself. Only bytes after the original are touched.
+    """
+    xref_at, xref_number, entries, trailer = _read_update_xref_stream(
+        prepared, original_length
+    )
+    entries.pop(xref_number, None)
+    head = prepared[:xref_at]
+    new_xref_at = len(head)
+
+    if xref_kind == "table":
+        size = max(previous_size, max(entries) + 1)
+        lines = [b"xref\n"]
+        for group in _subsections(entries):
+            lines.append(b"%d %d\n" % (group[0], len(group)))
+            for number in group:
+                lines.append(b"%010d 00000 n \n" % entries[number])
+        lines.append(b"trailer\n")
+        lines.append(_serialize(_trailer_dict(size, trailer)))
+        section = b"".join(lines)
+    else:
+        if new_xref_at >= 1 << (8 * XREF_STREAM_WIDTHS[1]):
+            raise RuntimeError("Offset does not fit the xref stream.")
+        entries[xref_number] = new_xref_at
+        size = max(previous_size, max(entries) + 1)
+
+        index = []
+        rows = []
+        for group in _subsections(entries):
+            index += [NumberObject(group[0]), NumberObject(len(group))]
+            for number in group:
+                rows.append(
+                    b"\x01"
+                    + entries[number].to_bytes(XREF_STREAM_WIDTHS[1], "big")
+                    + b"\x00"
+                )
+        data = b"".join(rows)
+        dictionary = _trailer_dict(
+            size,
+            trailer,
+            {
+                NameObject("/Type"): NameObject("/XRef"),
+                NameObject("/Index"): ArrayObject(index),
+                NameObject("/W"): ArrayObject(
+                    [NumberObject(width) for width in XREF_STREAM_WIDTHS]
+                ),
+                NameObject("/Length"): NumberObject(len(data)),
+            },
+        )
+        section = (
+            b"%d 0 obj\n" % xref_number
+            + _serialize(dictionary)
+            + b"\nstream\n"
+            + data
+            + b"\nendstream\nendobj\n"
+        )
+
+    return head + section + b"\nstartxref\n%d\n%%%%EOF\n" % new_xref_at
 
 
 def _locate_once(data, needle, label):
@@ -293,10 +464,14 @@ def prepare_pdf_for_signing(pdf_bytes, signer_name, signing_time):
     _check_signing_time(signing_time)
 
     reader = _open_reader(pdf_bytes)
+    xref_kind = _last_xref_kind(pdf_bytes)
 
     try:
+        previous_size = int(reader.trailer["/Size"])
         writer = PdfWriter(reader, incremental=True)
-        _add_signature_objects(writer, reader, signer_name, signing_time)
+        _add_signature_objects(
+            writer, reader, signer_name, signing_time, xref_kind
+        )
 
         output = io.BytesIO()
         writer.write(output)
@@ -311,6 +486,12 @@ def prepare_pdf_for_signing(pdf_bytes, signer_name, signing_time):
         raise RuntimeError("Incremental update changed the original bytes.")
 
     original_length = len(pdf_bytes)
+    prepared = _rewrite_update_xref(
+        prepared, original_length, previous_size, xref_kind
+    )
+
+    if not prepared.startswith(pdf_bytes):
+        raise RuntimeError("Rewriting the xref changed the original bytes.")
     appended = prepared[original_length:]
 
     contents_needle = _serialize(_contents_placeholder())

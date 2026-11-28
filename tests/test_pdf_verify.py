@@ -1,7 +1,24 @@
-
 import io
+import tempfile
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
+from pathlib import Path
+from unittest.mock import patch
+
+from werkzeug.security import generate_password_hash
+
+import db
+from pdf_sign import sign_pdf
+from signing_keys import generate_signing_keypair
+from datetime import datetime, timezone, timedelta
+from unittest.mock import patch
+
+from Crypto.PublicKey import RSA
+
+from certificate import build_self_signed_certificate
+from cms import build_cms_signed_data
+from pdf_sign import byte_range_digest
+from signing_keys import signing_public_key_fingerprint
 
 from pypdf import PdfReader, PdfWriter
 from pypdf.generic import (
@@ -21,6 +38,7 @@ from pdf_verify import (
     _validate_byte_range,
     _read_raw_signature_dictionary,
     _extract_signature_field_references,
+    verify_pdf,
 )
 from share_errors import (
     InvalidPdfError,
@@ -185,7 +203,46 @@ def replace_byte_range_start(pdf_bytes, byte_range):
 
 
 class TestPdfVerify(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.temp_dir = tempfile.TemporaryDirectory()
 
+        cls.db_path_patcher = patch.object(
+            db,
+            "DB_PATH",
+            Path(cls.temp_dir.name) / "test.db",
+        )
+        cls.db_path_patcher.start()
+
+        db.init_db()
+
+        cls.username = "pdf_verify_test_user"
+        cls.password = "pdf-verify-test-password"
+
+        db.create_user(
+            cls.username,
+            generate_password_hash(cls.password),
+        )
+
+        cls.user_id = db.get_user_by_username(
+            cls.username
+        )["id"]
+
+        generate_signing_keypair(
+            cls.user_id,
+            cls.password,
+        )
+
+        cls.signed_pdf = sign_pdf(
+            make_pdf(),
+            cls.user_id,
+            cls.password,
+        )
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.db_path_patcher.stop()
+        cls.temp_dir.cleanup()
     # ---------------------------------------------------------
     # Signature extraction tests
     # ---------------------------------------------------------
@@ -599,7 +656,64 @@ class TestPdfVerify(unittest.TestCase):
             result["signed_revision_length"],
             len(modified_pdf),
         )
-        
+
+    def test_verify_pdf_with_valid_signature(self):
+        result = verify_pdf(self.signed_pdf)
+
+        self.assertEqual(result["status"], "valid")
+        self.assertEqual(
+            result["signer"],
+            {
+                "user_id": self.user_id,
+                "username": self.username,
+            },
+        )
+        self.assertIsNotNone(result["signed_at"])
+        self.assertIsNotNone(result["reason"])
+        self.assertIsNotNone(result["fingerprint"])
+        self.assertIsNotNone(result["document_digest"])
+
+    def test_verify_pdf_without_signature(self):
+        pdf_bytes = make_pdf()
+
+        result = verify_pdf(pdf_bytes)
+
+        self.assertEqual(result["status"], "no_signature")
+        self.assertIsNone(result["signer"])
+        self.assertIsNone(result["signed_at"])
+        self.assertIsNone(result["reason"])
+        self.assertIsNone(result["fingerprint"])
+        self.assertIsNone(result["document_digest"])
+
+    def test_verify_pdf_with_invalid_pdf(self):
+        result = verify_pdf(b"not a valid PDF")
+
+        self.assertEqual(result["status"], "invalid")
+        self.assertIsNone(result["signer"])
+        self.assertIsNone(result["signed_at"])
+        self.assertIsNone(result["reason"])
+        self.assertIsNone(result["fingerprint"])
+        self.assertIsNone(result["document_digest"])
+
+    def test_verify_pdf_with_empty_signature_field(self):
+        pdf_bytes = make_pdf_with_empty_signature_field()
+
+        result = verify_pdf(pdf_bytes)
+
+        self.assertEqual(result["status"], "no_signature")
+        self.assertIsNone(result["signer"])
+        self.assertIsNone(result["signed_at"])
+        self.assertIsNone(result["reason"])
+        self.assertIsNone(result["fingerprint"])
+        self.assertIsNone(result["document_digest"])
+
+    def test_verify_pdf_with_invalid_cms_signature(self):
+        pdf_bytes, _ = make_signed_pdf()
+
+        result = verify_pdf(pdf_bytes)
+
+        self.assertEqual(result["status"], "invalid")
+
 
 
 if __name__ == "__main__":
