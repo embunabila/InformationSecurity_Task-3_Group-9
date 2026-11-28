@@ -263,6 +263,17 @@ def _validate_byte_range(pdf_bytes, byte_range):
     if not contents_hex:
         raise InvalidSignatureError("Empty signature Contents.")
 
+    valid_hex = b"0123456789abcdefABCDEF"
+
+    # Invalid hexadecimal characters must be rejected first.
+    if any(
+        char not in valid_hex and char not in b"\x00\t\n\f\r "
+        for char in contents_hex
+    ):
+        raise InvalidSignatureError(
+            "Signature Contents contains invalid hexadecimal data."
+        )
+
     # Whitespace inside the hex string is not supported.
     pdf_whitespace = b"\x00\t\n\f\r "
 
@@ -275,13 +286,6 @@ def _validate_byte_range(pdf_bytes, byte_range):
     if len(contents_hex) % 2 != 0:
         raise UnsupportedSignatureError(
             "Odd-length signature Contents is unsupported."
-        )
-
-    valid_hex = b"0123456789abcdefABCDEF"
-
-    if any(char not in valid_hex for char in contents_hex):
-        raise InvalidSignatureError(
-            "Signature Contents contains invalid hexadecimal data."
         )
 
     return a, b, c, contents_hex
@@ -956,7 +960,6 @@ def verify_pdf(pdf_bytes):
 
     except (
         InvalidSignatureError,
-        InvalidPdfError,
         ValueError,
         TypeError,
         KeyError,

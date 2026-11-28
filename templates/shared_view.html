@@ -64,6 +64,12 @@
                             Added: {{ item["created_at"] }}
                         </small>
 
+                        {% if item["is_signed"] %}
+                            <small>
+                                Bertanda tangan
+                            </small>
+                        {% endif %}
+
                         <form
                             method="post"
                             action="{{ url_for(
@@ -130,6 +136,17 @@
                                 >
                                     Download file
                                 </button>
+
+                                {% if item["is_signed"] and item["category"] in ["identity", "document"] %}
+                                    <button
+                                        class="button secondary"
+                                        type="submit"
+                                        name="mode"
+                                        value="verify"
+                                    >
+                                        Verify signature
+                                    </button>
+                                {% endif %}
                             {% endif %}
                         </form>
                     </div>

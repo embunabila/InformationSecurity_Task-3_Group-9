@@ -18,7 +18,7 @@ from db import get_user_by_id
 from pdf_verify import verify_pdf
 from share_errors import InvalidPdfError
 from web_utils import current_user_id, require_csrf
-
+from datetime import datetime, timezone, timedelta
 
 verify_bp = Blueprint("verify", __name__)
 
@@ -54,6 +54,18 @@ def _ensure_csrf_token():
 
 def _render_verify(result=None, error=None, status=200):
     """Render the PDF verification page."""
+    if result and result.get("signed_at"):
+        signed_at = datetime.fromisoformat(result["signed_at"])
+
+        wib = timezone(timedelta(hours=7))
+
+        result = {
+            **result,
+            "signed_at": signed_at.astimezone(wib).strftime(
+                "%d %B %Y, %H:%M:%S WIB"
+            ),
+        }
+
     return (
         render_template(
             "verify.html",

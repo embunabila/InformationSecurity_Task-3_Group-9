@@ -17,53 +17,55 @@
 
 <section class="card panel profile-panel">
 
-    <h2>Upload a PDF document</h2>
-
-    <p class="muted">
-        Select a digitally signed PDF to check its signature,
-        document integrity, and signer information.
-    </p>
-
     {% if error %}
     <div class="alert error" role="alert">
         <p>{{ error }}</p>
     </div>
     {% endif %}
 
-    <form
-        method="post"
-        action="{{ url_for('verify.verify_uploaded_pdf') }}"
-        enctype="multipart/form-data"
-        class="stack"
-        style="max-width: 520px;"
-    >
-        <input
-            type="hidden"
-            name="csrf_token"
-            value="{{ csrf_token }}"
+    {% if show_upload_form is not defined or show_upload_form %}
+        <h2>Upload a PDF document</h2>
+
+        <p class="muted">
+            Select a digitally signed PDF to check its signature,
+            document integrity, and signer information.
+        </p>
+
+        <form
+            method="post"
+            action="{{ url_for('verify.verify_uploaded_pdf') }}"
+            enctype="multipart/form-data"
+            class="stack"
+            style="max-width: 520px;"
         >
+            <input
+                type="hidden"
+                name="csrf_token"
+                value="{{ csrf_token }}"
+            >
 
-        <label for="pdf-file">PDF document</label>
+            <label for="pdf-file">PDF document</label>
 
-        <input
-            id="pdf-file"
-            name="pdf_file"
-            type="file"
-            accept=".pdf,application/pdf"
-            required
-        >
+            <input
+                id="pdf-file"
+                name="pdf_file"
+                type="file"
+                accept=".pdf,application/pdf"
+                required
+            >
 
-        <small>
-            Maximum file size: 25 MiB.
-        </small>
+            <small>
+                Maximum file size: 25 MiB.
+            </small>
 
-        <button
-            class="button primary"
-            type="submit"
-        >
-            Verify signature
-        </button>
-    </form>
+            <button
+                class="button primary"
+                type="submit"
+            >
+                Verify signature
+            </button>
+        </form>
+    {% endif %}
 
 </section>
 
@@ -158,7 +160,6 @@
                 {{ result.signer.username }}
             </dd>
         </div>
-
     </dl>
     {% endif %}
 
@@ -176,7 +177,7 @@
         overflow-wrap: anywhere;
     ">
         <div>
-            <dt class="muted">Signed at (UTC)</dt>
+            <dt class="muted">Signed at (WIB)</dt>
             <dd style="margin: 4px 0 0;">
                 {{ result.signed_at }}
             </dd>

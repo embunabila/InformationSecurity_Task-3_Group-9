@@ -95,7 +95,91 @@ class SharedListTests(unittest.TestCase):
                         "approved",
                         "2099-12-31 23:59:59",
                     ),
+                    (
+                        "request-document-user-1",
+                        1,
+                        2,
+                        "document",
+                        "Document access",
+                        "approved",
+                        "2099-12-31 23:59:59",
+                    ),
+                    (
+                        "request-video-user-1",
+                        1,
+                        2,
+                        "video",
+                        "Video access",
+                        "approved",
+                        "2099-12-31 23:59:59",
+                    ),
                 ],
+            )
+
+            # Create source files for the shared documents and video.
+            connection.executemany(
+                """
+                INSERT INTO medical_files (
+                    id,
+                    owner_id,
+                    category,
+                    aes_storage_name,
+                    des_storage_name,
+                    rc4_storage_name
+                )
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                [
+                    (
+                        "signed-document",
+                        2,
+                        "document",
+                        "signed-aes",
+                        "signed-des",
+                        "signed-rc4",
+                    ),
+                    (
+                        "unsigned-document",
+                        2,
+                        "document",
+                        "unsigned-aes",
+                        "unsigned-des",
+                        "unsigned-rc4",
+                    ),
+                    (
+                        "shared-video",
+                        2,
+                        "video",
+                        "video-aes",
+                        "video-des",
+                        "video-rc4",
+                    ),
+                ],
+            )
+
+            # Only the signed document has a signature record.
+            connection.execute(
+                """
+                INSERT INTO document_signatures (
+                    id,
+                    signed_file_id,
+                    source_file_id,
+                    signer_id,
+                    fingerprint,
+                    document_digest,
+                    signed_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    "signature-signed-document",
+                    "signed-document",
+                    None,
+                    2,
+                    "AAAA BBBB",
+                    "00" * 32,
+                    "2026-11-28T09:30:00+00:00",
+                ),
             )
 
             connection.executemany(
@@ -103,23 +187,47 @@ class SharedListTests(unittest.TestCase):
                 INSERT INTO shared_items (
                     id,
                     request_id,
+                    source_file_id,
                     category,
                     storage_name
                 )
-                VALUES (?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?)
                 """,
                 [
                     (
                         "item-for-user-1",
                         "request-for-user-1",
+                        None,
                         "profile",
                         "a" * 32 + ".bin",
                     ),
                     (
                         "item-for-user-3",
                         "request-for-user-3",
+                        None,
                         "video",
                         "b" * 32 + ".bin",
+                    ),
+                    (
+                        "signed-document-item",
+                        "request-document-user-1",
+                        "signed-document",
+                        "document",
+                        "c" * 32 + ".bin",
+                    ),
+                    (
+                        "unsigned-document-item",
+                        "request-document-user-1",
+                        "unsigned-document",
+                        "document",
+                        "d" * 32 + ".bin",
+                    ),
+                    (
+                        "video-item-user-1",
+                        "request-video-user-1",
+                        "shared-video",
+                        "video",
+                        "e" * 32 + ".bin",
                     ),
                 ],
             )
@@ -150,9 +258,30 @@ class SharedListTests(unittest.TestCase):
 
         self.assertIn("owner", page)
         self.assertIn("Health Profile", page)
-        self.assertNotIn("Medical Video", page)
+        self.assertIn("Medical Document", page)
+        self.assertIn("Medical Video", page)
+        self.assertNotIn("another_requester", page)
 
         expire_requests.assert_called_once()
+
+    def test_only_signed_documents_are_labelled_and_verifiable(self):
+        with patch.object(
+            self.access_routes,
+            "expire_old_requests",
+        ):
+            response = self.client.get("/shared")
+
+        self.assertEqual(response.status_code, 200)
+
+        page = response.get_data(as_text=True)
+
+        # There is exactly one signed document in the test data.
+        self.assertEqual(page.count("Bertanda tangan"), 1)
+        self.assertEqual(page.count("Verify signature"), 1)
+
+        # Unsigned documents and videos remain visible.
+        self.assertIn("Medical Document", page)
+        self.assertIn("Medical Video", page)
 
     def test_shared_page_has_no_store_headers(self):
         with patch.object(
