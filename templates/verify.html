@@ -1,0 +1,252 @@
+
+{% extends "app_base.html" %}
+
+{% block title %}Verify PDF — Medimo{% endblock %}
+
+{% block content %}
+
+<header class="top">
+    <div>
+        <span class="eyebrow">DIGITAL SIGNATURE</span>
+        <h1>Verify PDF</h1>
+        <p class="muted">
+            Verify the digital signature and integrity of a PDF document.
+        </p>
+    </div>
+</header>
+
+<section class="card panel profile-panel">
+
+    <h2>Upload a PDF document</h2>
+
+    <p class="muted">
+        Select a digitally signed PDF to check its signature,
+        document integrity, and signer information.
+    </p>
+
+    {% if error %}
+    <div class="alert error" role="alert">
+        <p>{{ error }}</p>
+    </div>
+    {% endif %}
+
+    <form
+        method="post"
+        action="{{ url_for('verify.verify_uploaded_pdf') }}"
+        enctype="multipart/form-data"
+        class="stack"
+        style="max-width: 520px;"
+    >
+        <input
+            type="hidden"
+            name="csrf_token"
+            value="{{ csrf_token }}"
+        >
+
+        <label for="pdf-file">PDF document</label>
+
+        <input
+            id="pdf-file"
+            name="pdf_file"
+            type="file"
+            accept=".pdf,application/pdf"
+            required
+        >
+
+        <small>
+            Maximum file size: 25 MiB.
+        </small>
+
+        <button
+            class="button primary"
+            type="submit"
+        >
+            Verify signature
+        </button>
+    </form>
+
+</section>
+
+
+{% if result %}
+
+<section
+    class="card panel profile-panel"
+    aria-labelledby="verification-result-heading"
+    style="margin-top: 20px;"
+>
+    <h2 id="verification-result-heading">
+        Verification result
+    </h2>
+
+    {% if result.status == "valid" %}
+
+    <div class="alert success" role="status">
+        <strong>Signature valid</strong>
+        <p>
+            The document digest and digital signature are valid.
+            The signer is recognized by Medimo.
+        </p>
+    </div>
+
+    {% elif result.status == "modified" %}
+
+    <div class="alert error" role="alert">
+        <strong>Document modified</strong>
+        <p>
+            The signature is valid for the original signed revision,
+            but additional changes were detected after signing.
+        </p>
+    </div>
+
+    {% elif result.status == "unknown_signer" %}
+
+    <div class="alert error" role="alert">
+        <strong>Unknown signer</strong>
+        <p>
+            The cryptographic signature is valid, but the signer
+            could not be identified in Medimo.
+        </p>
+    </div>
+
+    {% elif result.status == "no_signature" %}
+
+    <div class="alert error" role="alert">
+        <strong>No digital signature found</strong>
+        <p>
+            This PDF does not contain a digital signature.
+        </p>
+    </div>
+
+    {% elif result.status == "unsupported" %}
+
+    <div class="alert error" role="alert">
+        <strong>Unsupported signature</strong>
+        <p>
+            The PDF contains a signature format or configuration
+            that Medimo does not currently support.
+        </p>
+    </div>
+
+    {% else %}
+
+    <div class="alert error" role="alert">
+        <strong>Invalid signature or document</strong>
+        <p>
+            The PDF or its digital signature could not be verified.
+        </p>
+    </div>
+
+    {% endif %}
+
+
+    {% if result.signer %}
+    <h3>Signer information</h3>
+
+    <dl style="
+        display: grid;
+        grid-template-columns: repeat(
+            auto-fit, minmax(min(100%, 190px), 1fr)
+        );
+        gap: 16px;
+        margin: 16px 0;
+        overflow-wrap: anywhere;
+    ">
+        <div>
+            <dt class="muted">Username</dt>
+            <dd style="margin: 4px 0 0;">
+                {{ result.signer.username }}
+            </dd>
+        </div>
+
+    </dl>
+    {% endif %}
+
+
+    {% if result.signed_at %}
+    <h3>Signature details</h3>
+
+    <dl style="
+        display: grid;
+        grid-template-columns: repeat(
+            auto-fit, minmax(min(100%, 190px), 1fr)
+        );
+        gap: 16px;
+        margin: 16px 0;
+        overflow-wrap: anywhere;
+    ">
+        <div>
+            <dt class="muted">Signed at (UTC)</dt>
+            <dd style="margin: 4px 0 0;">
+                {{ result.signed_at }}
+            </dd>
+        </div>
+
+        {% if result.reason %}
+        <div>
+            <dt class="muted">Signing reason</dt>
+            <dd style="margin: 4px 0 0;">
+                {{ result.reason }}
+            </dd>
+        </div>
+        {% endif %}
+    </dl>
+    {% endif %}
+
+
+    {% if result.fingerprint %}
+    <h3>Signer fingerprint</h3>
+
+    <textarea
+        readonly
+        rows="3"
+        spellcheck="false"
+        aria-label="Signer fingerprint"
+        style="
+            display: block;
+            width: 100%;
+            margin-top: 8px;
+            padding: 14px;
+            border: 1px solid #d8e5ef;
+            border-radius: 10px;
+            background: #fbfdff;
+            color: var(--ink);
+            font-family: monospace;
+            font-size: 14px;
+            line-height: 1.8;
+            resize: vertical;
+        "
+    >{{ result.fingerprint }}</textarea>
+    {% endif %}
+
+
+    {% if result.document_digest %}
+    <h3>Document digest (SHA-256)</h3>
+
+    <textarea
+        readonly
+        rows="3"
+        spellcheck="false"
+        aria-label="Document digest"
+        style="
+            display: block;
+            width: 100%;
+            margin-top: 8px;
+            padding: 14px;
+            border: 1px solid #d8e5ef;
+            border-radius: 10px;
+            background: #fbfdff;
+            color: var(--ink);
+            font-family: monospace;
+            font-size: 14px;
+            line-height: 1.8;
+            resize: vertical;
+        "
+    >{{ result.document_digest }}</textarea>
+    {% endif %}
+
+</section>
+
+{% endif %}
+
+{% endblock %}

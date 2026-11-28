@@ -1,7 +1,9 @@
 
 """PDF digital signature extraction and verification."""
 
+import hmac
 import io
+from datetime import timezone
 
 from pypdf import PdfReader
 from pypdf.errors import PdfReadError
@@ -12,11 +14,22 @@ from pypdf.generic import (
     read_object,
 )
 
+from certificate import parse_certificate
+from cms import parse_cms_signed_data
+from pdf_sign import byte_range_digest
+from signing_keys import (
+    find_signer_by_fingerprint,
+    rsa_verify,
+    signing_public_key_fingerprint,
+)
+
 from share_errors import (
     InvalidPdfError,
     InvalidSignatureError,
     UnsupportedSignatureError,
 )
+
+
 
 
 def _resolve_pdf_object(obj):
@@ -682,3 +695,274 @@ def _validate_signature_binding(pdf_bytes, reader, field_info):
         "contents_token": signed_raw["contents_token"],
         "signed_revision_length": len(signed_revision),
     }
+
+
+def _read_signed_revision_metadata(pdf_bytes, byte_range):
+    """
+    Read the signature Name and Reason from the signed PDF revision.
+    """
+    try:
+        _, b, c, _ = _validate_byte_range(pdf_bytes, byte_range)
+        signed_revision = pdf_bytes[:b + c]
+
+        reader = PdfReader(
+            io.BytesIO(signed_revision),
+            strict=True,
+        )
+
+        if reader.is_encrypted:
+            raise InvalidSignatureError(
+                "Encrypted signed revisions are unsupported."
+            )
+
+        root = _resolve_pdf_object(
+            reader.trailer.get("/Root")
+        )
+
+        if root is None:
+            raise InvalidSignatureError(
+                "Signed revision has no document root."
+            )
+
+        acro_form = _resolve_pdf_object(
+            root.get("/AcroForm")
+        )
+
+        if acro_form is None:
+            raise InvalidSignatureError(
+                "Signature field is missing from the signed revision."
+            )
+
+        fields = acro_form.get("/Fields", [])
+
+        field_infos = _extract_signature_field_references(fields)
+
+        matching_fields = [
+            info
+            for info in field_infos
+            if info.get("byte_range") == list(byte_range)
+        ]
+
+        if len(matching_fields) != 1:
+            raise InvalidSignatureError(
+                "Could not identify the signature field in the signed revision."
+            )
+
+        signature_ref = matching_fields[0].get("signature_ref")
+        signature_dict = _resolve_pdf_object(signature_ref)
+
+        if not isinstance(signature_dict, DictionaryObject):
+            raise InvalidSignatureError(
+                "Invalid signature dictionary."
+            )
+
+        name = signature_dict.get("/Name")
+        reason = signature_dict.get("/Reason")
+
+        return {
+            "name": str(name) if name is not None else None,
+            "reason": str(reason) if reason is not None else None,
+        }
+
+    except (InvalidSignatureError, UnsupportedSignatureError):
+        raise
+
+    except Exception as exc:
+        raise InvalidSignatureError(
+            "Could not read signed revision metadata."
+        ) from exc
+
+def verify_pdf(pdf_bytes):
+    """
+    Verify a digitally signed PDF.
+
+    Returns a dictionary containing:
+    status, signer, signed_at, reason, fingerprint,
+    and document_digest.
+    """
+    result = {
+        "status": "invalid",
+        "signer": None,
+        "signed_at": None,
+        "reason": None,
+        "fingerprint": None,
+        "document_digest": None,
+    }
+
+    try:
+        # Step 1: Check whether the PDF contains a supported signature.
+        signatures = extract_signatures(pdf_bytes)
+
+        if not signatures:
+            result["status"] = "no_signature"
+            return result
+
+        if len(signatures) > 1:
+            result["status"] = "unsupported"
+            return result
+
+        signature_info = signatures[0]
+
+        if signature_info.get("sub_filter") != "/adbe.pkcs7.detached":
+            result["status"] = "unsupported"
+            return result
+
+        byte_range = signature_info.get("byte_range")
+
+        # Step 2: Validate ByteRange and signature field binding.
+        _validate_byte_range(pdf_bytes, byte_range)
+
+        reader = PdfReader(
+            io.BytesIO(pdf_bytes),
+            strict=True,
+        )
+
+        if reader.is_encrypted:
+            raise InvalidPdfError("Invalid PDF document.")
+
+        root = _resolve_pdf_object(
+            reader.trailer.get("/Root")
+        )
+
+        if root is None:
+            raise InvalidPdfError("Invalid PDF document.")
+
+        acro_form = _resolve_pdf_object(
+            root.get("/AcroForm")
+        )
+
+        if acro_form is None:
+            raise InvalidSignatureError(
+                "Signature field is missing."
+            )
+
+        fields = acro_form.get("/Fields", [])
+
+        field_infos = _extract_signature_field_references(fields)
+
+        matching_fields = [
+            info
+            for info in field_infos
+            if (
+                info.get("field_name") == signature_info.get("field_name")
+                and info.get("byte_range") == byte_range
+            )
+        ]
+
+        if len(matching_fields) != 1:
+            raise InvalidSignatureError(
+                "Could not uniquely identify the signature field."
+            )
+
+        _validate_signature_binding(
+            pdf_bytes,
+            reader,
+            matching_fields[0],
+        )
+
+        # Step 3: Parse CMS and the embedded signing certificate.
+        _, _, _, contents_hex = _validate_byte_range(
+            pdf_bytes,
+            byte_range,
+        )
+
+        contents = bytes.fromhex(
+            contents_hex.decode("ascii")
+        )
+
+        cms_data = parse_cms_signed_data(contents)
+
+        certificate_data = parse_certificate(
+            cms_data["certificate_der"]
+        )
+
+        # Step 4: Verify the document digest and RSA signature.
+        document_digest = byte_range_digest(
+            pdf_bytes,
+            byte_range,
+        )
+
+        result["document_digest"] = document_digest.hex()
+
+        if not hmac.compare_digest(
+            cms_data["message_digest"],
+            document_digest,
+        ):
+            raise InvalidSignatureError(
+                "The document digest does not match the signed digest."
+            )
+
+        if not rsa_verify(
+            certificate_data["public_key_pem"],
+            cms_data["signed_attrs_der"],
+            cms_data["signature"],
+        ):
+            raise InvalidSignatureError(
+                "The CMS signature is invalid."
+            )
+
+        signing_time = cms_data["signing_time"]
+        not_before = certificate_data["not_before"]
+        not_after = certificate_data["not_after"]
+
+        if not (not_before <= signing_time <= not_after):
+            raise InvalidSignatureError(
+                "The signing time is outside the certificate validity period."
+            )
+
+        result["signed_at"] = (
+            signing_time.astimezone(timezone.utc).isoformat()
+        )
+
+        # Step 5: Read metadata from the original signed revision.
+        metadata = _read_signed_revision_metadata(
+            pdf_bytes,
+            byte_range,
+        )
+
+        result["reason"] = metadata["reason"]
+
+        # Step 6: Detect changes made after the signed revision.
+        signed_revision_length = byte_range[2] + byte_range[3]
+
+        if signed_revision_length < len(pdf_bytes):
+            result["status"] = "modified"
+            return result
+
+        # Step 7: Identify the signer using the certificate fingerprint.
+        signer_fingerprint = signing_public_key_fingerprint(
+            certificate_data["public_key_pem"]
+        )
+
+        result["fingerprint"] = signer_fingerprint
+
+        signer = find_signer_by_fingerprint(
+            signer_fingerprint
+        )
+
+        if signer is None:
+            result["status"] = "unknown_signer"
+            return result
+
+        result["signer"] = signer
+
+        # Step 8: All verification checks passed.
+        result["status"] = "valid"
+        return result
+
+    except UnsupportedSignatureError:
+        result["status"] = "unsupported"
+        return result
+
+    except (
+        InvalidSignatureError,
+        InvalidPdfError,
+        ValueError,
+        TypeError,
+        KeyError,
+        IndexError,
+        PdfReadError,
+        OSError,
+    ):
+        result["status"] = "invalid"
+        return result
