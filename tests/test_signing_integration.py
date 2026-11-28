@@ -3,17 +3,18 @@ import io
 import re
 import tempfile
 import unittest
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
 
-from pypdf import PdfReader
+from pypdf import PdfReader, PdfWriter
 from werkzeug.security import generate_password_hash
 
 import db
 from certificate import parse_certificate
 from cms import parse_cms_signed_data
 from pdf_sign import SIGNING_STATEMENT, byte_range_digest, sign_pdf
+from pdf_verify import verify_pdf
 from share_errors import KeyExpiredError, KeyUnlockError
 from signing_keys import (
     find_signer_by_fingerprint,
@@ -24,7 +25,11 @@ from signing_keys import (
 )
 
 FIXTURES = Path(__file__).parent / "fixtures"
-FIXTURE_NAMES = ("01_Pemeriksaan_Lab_Word.pdf", "02_Surat_Chrome.pdf")
+FIXTURE_NAMES = (
+    "01_Pemeriksaan_Lab_Word.pdf",
+    "02_Surat_Chrome.pdf",
+    "03_Surat_Chrome_xrefstream.pdf",
+)
 USERNAME = "dummy_signer"
 PASSWORD = "dummy-password-123"
 BYTE_RANGE_PATTERN = re.compile(
@@ -201,6 +206,114 @@ class SignPdfIntegrationTests(unittest.TestCase):
         self.assertEqual(
             cms["message_digest"], byte_range_digest(signed, byte_range)
         )
+
+    # --- end-to-end: sign_pdf -> verify_pdf ---
+
+    def test_verify_signed_pdf_is_valid(self):
+        for name in FIXTURE_NAMES:
+            with self.subTest(fixture=name):
+                _, signed, byte_range, cms, _ = self.signed_parts(name)
+                result = verify_pdf(signed)
+
+                self.assertEqual(result["status"], "valid")
+                self.assertEqual(
+                    result["signer"],
+                    {"user_id": self.user_id, "username": USERNAME},
+                )
+                self.assertEqual(
+                    result["fingerprint"], get_signing_key(self.user_id)["fingerprint"]
+                )
+                self.assertEqual(
+                    result["document_digest"],
+                    byte_range_digest(signed, byte_range).hex(),
+                )
+                self.assertEqual(result["reason"], SIGNING_STATEMENT)
+                self.assertEqual(
+                    result["signed_at"],
+                    cms["signing_time"].astimezone(timezone.utc).isoformat(),
+                )
+
+    def test_verify_bytes_appended_is_modified(self):
+        for name in FIXTURE_NAMES:
+            with self.subTest(fixture=name):
+                _, signed = self.results[name]
+                result = verify_pdf(signed + b"\n% extra\n")
+                self.assertEqual(result["status"], "modified")
+
+    def test_verify_incremental_update_is_modified(self):
+        for name in FIXTURE_NAMES:
+            with self.subTest(fixture=name):
+                _, signed = self.results[name]
+                writer = PdfWriter(PdfReader(io.BytesIO(signed)), incremental=True)
+                writer.add_metadata({"/Title": "Changed after signing"})
+                output = io.BytesIO()
+                writer.write(output)
+                updated = output.getvalue()
+
+                self.assertTrue(updated.startswith(signed))
+                self.assertEqual(verify_pdf(updated)["status"], "modified")
+
+    def test_verify_changed_signer_name_is_invalid(self):
+        for name in FIXTURE_NAMES:
+            with self.subTest(fixture=name):
+                original, signed, byte_range, _, _ = self.signed_parts(name)
+                _, a, b, c = byte_range
+                position = signed.index(b"/Name (dummy", len(original))
+                letter = position + len(b"/Name (")
+                self.assertTrue(b <= letter < b + c)
+
+                changed = bytearray(signed)
+                changed[letter] = ord("e")
+                changed = bytes(changed)
+
+                fields = PdfReader(io.BytesIO(changed)).trailer["/Root"][
+                    "/AcroForm"
+                ]["/Fields"]
+                signature = next(
+                    field.get_object()["/V"].get_object()
+                    for field in fields
+                    if "/V" in field.get_object()
+                )
+                self.assertEqual(signature["/Name"], "eummy_signer")
+                self.assertEqual(verify_pdf(changed)["status"], "invalid")
+
+    def test_verify_changed_contents_hex_is_invalid(self):
+        for name in FIXTURE_NAMES:
+            with self.subTest(fixture=name):
+                _, signed, byte_range, cms, _ = self.signed_parts(name)
+                _, a, b, _ = byte_range
+                contents = bytes.fromhex(signed[a + 1:b - 1].decode("ascii"))
+                # A digit inside the RSA signature value, so the CMS still
+                # parses and only the signature check can fail.
+                hex_at = a + 1 + 2 * contents.index(cms["signature"]) + 10
+                old_digit = signed[hex_at:hex_at + 1]
+                new_digit = b"1" if old_digit != b"1" else b"2"
+
+                changed = signed[:hex_at] + new_digit + signed[hex_at + 1:]
+                self.assertEqual(len(changed), len(signed))
+                self.assertRegex(changed[a + 1:b - 1], rb"\A[0-9A-F]+\Z")
+                self.assertEqual(verify_pdf(changed)["status"], "invalid")
+
+    def test_verify_unsigned_original_is_no_signature(self):
+        for name in FIXTURE_NAMES:
+            with self.subTest(fixture=name):
+                original, _ = self.results[name]
+                self.assertEqual(verify_pdf(original)["status"], "no_signature")
+
+    def test_verify_with_unknown_key_is_unknown_signer(self):
+        with tempfile.TemporaryDirectory() as other_dir:
+            with patch.object(db, "DB_PATH", Path(other_dir) / "other.db"):
+                db.init_db()
+                for name in FIXTURE_NAMES:
+                    with self.subTest(fixture=name):
+                        _, signed = self.results[name]
+                        result = verify_pdf(signed)
+
+                        self.assertEqual(result["status"], "unknown_signer")
+                        self.assertEqual(
+                            result["fingerprint"], self.signing_key["fingerprint"]
+                        )
+                        self.assertIsNone(result["signer"])
 
     def failed_unlock_count(self):
         connection = db.get_connection()
