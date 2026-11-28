@@ -5,7 +5,7 @@ import io
 import json
 import secrets
 import sqlite3
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 import db
@@ -22,6 +22,7 @@ from flask import (
 )
 
 from crypto_core import InvalidEnvelopeError
+from pdf_verify import InvalidPdfError, verify_pdf
 from share_access import (
     expire_old_requests,
     open_shared_item,
@@ -72,6 +73,58 @@ def _no_store(response):
     return response
 
 
+def _get_shared_signed_item(requester_id, request_id, item_id):
+    """Return the category if this shared item is a signed document."""
+    now = datetime.now(
+        ZoneInfo("Asia/Jakarta")
+    ).strftime("%Y-%m-%d %H:%M:%S")
+
+    connection = db.get_connection()
+
+    try:
+        row = connection.execute(
+            """
+            SELECT si.category
+            FROM shared_items AS si
+            JOIN share_requests AS sr
+                ON sr.id = si.request_id
+            JOIN document_signatures AS ds
+                ON ds.signed_file_id = si.source_file_id
+            WHERE si.id = ?
+                AND si.request_id = ?
+                AND sr.requester_id = ?
+                AND sr.status = 'approved'
+                AND sr.expires_at > ?
+            """,
+            (item_id, request_id, requester_id, now),
+        ).fetchone()
+
+        return row["category"] if row else None
+
+    finally:
+        connection.close()
+
+
+def _format_verification_result(result):
+    """Convert the verification timestamp from UTC to WIB."""
+    if not result or not result.get("signed_at"):
+        return result
+
+    signed_at = datetime.fromisoformat(result["signed_at"])
+
+    if signed_at.tzinfo is None:
+        signed_at = signed_at.replace(tzinfo=timezone.utc)
+
+    wib = timezone(timedelta(hours=7))
+
+    return {
+        **result,
+        "signed_at": signed_at.astimezone(wib).strftime(
+            "%d %B %Y, %H:%M:%S WIB"
+        ),
+    }
+
+
 @access_bp.route("/shared", methods=["GET"])
 def shared_with_me():
     """Show active health records shared with the current user."""
@@ -107,12 +160,18 @@ def shared_with_me():
                     sr.expires_at,
                     si.id AS item_id,
                     si.category AS item_category,
-                    si.created_at AS item_created_at
+                    si.created_at AS item_created_at,
+                    CASE
+                        WHEN ds.signed_file_id IS NOT NULL THEN 1
+                        ELSE 0
+                    END AS is_signed
                 FROM share_requests AS sr
                 JOIN users AS u
                     ON u.id = sr.owner_id
                 JOIN shared_items AS si
                     ON si.request_id = sr.id
+                LEFT JOIN document_signatures AS ds
+                    ON ds.signed_file_id = si.source_file_id
                 WHERE sr.requester_id = ?
                     AND sr.status = 'approved'
                     AND sr.expires_at > ?
@@ -144,6 +203,7 @@ def shared_with_me():
                 "id": row["item_id"],
                 "category": row["item_category"],
                 "created_at": row["item_created_at"],
+                "is_signed": bool(row["is_signed"]),
             })
 
         response = make_response(
@@ -202,7 +262,7 @@ def revoke_shared(request_id):
     methods=["POST"],
 )
 def open_shared(request_id, item_id):
-    """Open or download one item shared with the current user."""
+    """Open, download, or verify one item shared with the current user."""
     requester_id = current_user_id()
 
     if requester_id is None:
@@ -214,7 +274,7 @@ def open_shared(request_id, item_id):
     password = request.form.get("password", "")
     mode = request.form.get("mode", "download")
 
-    if mode not in {"view", "download"}:
+    if mode not in {"view", "download", "verify"}:
         return _no_store(make_response("Mode tidak valid.", 400))
 
     if not package_text or not password:
@@ -260,6 +320,71 @@ def open_shared(request_id, item_id):
 
     mime_type = metadata["mime"]
     filename = metadata["filename"]
+
+    # Verify only shared files that correspond to signed archive documents.
+    if mode == "verify":
+        try:
+            signed_category = _get_shared_signed_item(
+                requester_id=requester_id,
+                request_id=request_id,
+                item_id=item_id,
+            )
+
+        except (sqlite3.Error, OSError):
+            return _no_store(
+                make_response(SERVER_ERROR_MESSAGE, 503)
+            )
+
+        if signed_category not in {"identity", "document"}:
+            return _no_store(
+                make_response(ACCESS_ERROR_MESSAGE, 404)
+            )
+
+        if (
+            mime_type != "application/pdf"
+            or not filename.lower().endswith(".pdf")
+        ):
+            return _no_store(
+                make_response(
+                    "File yang dibagikan bukan dokumen PDF.",
+                    400,
+                )
+            )
+
+        try:
+            result = verify_pdf(file_bytes)
+            result = _format_verification_result(result)
+
+            response = make_response(
+                render_template(
+                    "verify.html",
+                    result=result,
+                    error=None,
+                    csrf_token=session.get("csrf_token", ""),
+                    show_upload_form=False,
+                )
+            )
+
+            return _no_store(response)
+
+        except InvalidPdfError:
+            response = make_response(
+                render_template(
+                    "verify.html",
+                    result=None,
+                    error="File yang dibagikan bukan PDF yang valid.",
+                    csrf_token=session.get("csrf_token", ""),
+                    show_upload_form=False,
+                ),
+                400,
+            )
+
+            return _no_store(response)
+
+        except Exception:
+            return _no_store(
+                make_response(SERVER_ERROR_MESSAGE, 503)
+            )
 
     # Display shared profile data as a table instead of a JSON download.
     if filename == "profil.json" and mime_type == "application/json":
