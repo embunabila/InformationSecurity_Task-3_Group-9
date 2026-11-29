@@ -12,6 +12,7 @@ import db
 
 from flask import (
     Blueprint,
+    current_app,
     make_response,
     redirect,
     render_template,
@@ -73,8 +74,9 @@ def _no_store(response):
     return response
 
 
-def _get_shared_signed_item(requester_id, request_id, item_id):
-    """Return the category if this shared item is a signed document."""
+
+def _get_shared_item_for_verification(requester_id, request_id, item_id):
+    """Return the category and source file ID of an accessible shared item."""
     now = datetime.now(
         ZoneInfo("Asia/Jakarta")
     ).strftime("%Y-%m-%d %H:%M:%S")
@@ -84,12 +86,12 @@ def _get_shared_signed_item(requester_id, request_id, item_id):
     try:
         row = connection.execute(
             """
-            SELECT si.category
+            SELECT
+                si.category,
+                si.source_file_id
             FROM shared_items AS si
             JOIN share_requests AS sr
                 ON sr.id = si.request_id
-            JOIN document_signatures AS ds
-                ON ds.signed_file_id = si.source_file_id
             WHERE si.id = ?
                 AND si.request_id = ?
                 AND sr.requester_id = ?
@@ -99,10 +101,11 @@ def _get_shared_signed_item(requester_id, request_id, item_id):
             (item_id, request_id, requester_id, now),
         ).fetchone()
 
-        return row["category"] if row else None
+        return dict(row) if row else None
 
     finally:
         connection.close()
+
 
 
 def _format_verification_result(result):
@@ -123,6 +126,31 @@ def _format_verification_result(result):
             "%d %B %Y, %H:%M:%S WIB"
         ),
     }
+
+
+def _record_shared_verification_event(
+    requester_id,
+    source_file_id,
+    result=None,
+):
+    """Record shared verification without interrupting its result."""
+    action = (
+        "verified"
+        if result is not None and result.get("status") == "valid"
+        else "verify_failed"
+    )
+
+    try:
+        db.record_signature_event(
+            requester_id,
+            source_file_id,
+            action,
+        )
+
+    except Exception:
+        current_app.logger.error(
+            "Shared PDF verification completed but audit recording failed."
+        )
 
 
 @access_bp.route("/shared", methods=["GET"])
@@ -321,10 +349,10 @@ def open_shared(request_id, item_id):
     mime_type = metadata["mime"]
     filename = metadata["filename"]
 
-    # Verify only shared files that correspond to signed archive documents.
+
     if mode == "verify":
         try:
-            signed_category = _get_shared_signed_item(
+            shared_item = _get_shared_item_for_verification(
                 requester_id=requester_id,
                 request_id=request_id,
                 item_id=item_id,
@@ -335,10 +363,15 @@ def open_shared(request_id, item_id):
                 make_response(SERVER_ERROR_MESSAGE, 503)
             )
 
-        if signed_category not in {"identity", "document"}:
+        if (
+            shared_item is None
+            or shared_item["category"] not in {"identity", "document"}
+        ):
             return _no_store(
                 make_response(ACCESS_ERROR_MESSAGE, 404)
             )
+
+        source_file_id = shared_item["source_file_id"]
 
         if (
             mime_type != "application/pdf"
@@ -352,7 +385,22 @@ def open_shared(request_id, item_id):
             )
 
         try:
-            result = verify_pdf(file_bytes)
+            try:
+                result = verify_pdf(file_bytes)
+
+            except Exception:
+                _record_shared_verification_event(
+                    requester_id,
+                    source_file_id,
+                )
+                raise
+
+            _record_shared_verification_event(
+                requester_id,
+                source_file_id,
+                result,
+            )
+
             result = _format_verification_result(result)
 
             response = make_response(
@@ -385,6 +433,7 @@ def open_shared(request_id, item_id):
             return _no_store(
                 make_response(SERVER_ERROR_MESSAGE, 503)
             )
+
 
     # Display shared profile data as a table instead of a JSON download.
     if filename == "profil.json" and mime_type == "application/json":
