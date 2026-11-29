@@ -320,6 +320,12 @@ class TestPdfVerify(unittest.TestCase):
         self.assertGreater(len(contents_hex), 0)
         self.assertEqual(c, len(pdf_bytes) - b)
 
+    def test_validate_byte_range_with_invalid_hex_and_whitespace(self):
+        pdf_bytes, byte_range = make_pdf_with_contents(b"zz z")
+
+        with self.assertRaises(InvalidSignatureError):
+            _validate_byte_range(pdf_bytes, byte_range)
+
     def test_read_raw_signature_dictionary_matches_byte_range(self):
         pdf_bytes, byte_range = make_signed_pdf()
 
@@ -686,14 +692,12 @@ class TestPdfVerify(unittest.TestCase):
         self.assertIsNone(result["document_digest"])
 
     def test_verify_pdf_with_invalid_pdf(self):
-        result = verify_pdf(b"not a valid PDF")
+        with self.assertRaises(InvalidPdfError):
+            verify_pdf(b"not a valid PDF")
 
-        self.assertEqual(result["status"], "invalid")
-        self.assertIsNone(result["signer"])
-        self.assertIsNone(result["signed_at"])
-        self.assertIsNone(result["reason"])
-        self.assertIsNone(result["fingerprint"])
-        self.assertIsNone(result["document_digest"])
+    def test_verify_pdf_with_empty_pdf(self):
+        with self.assertRaises(InvalidPdfError):
+            verify_pdf(b"")
 
     def test_verify_pdf_with_empty_signature_field(self):
         pdf_bytes = make_pdf_with_empty_signature_field()

@@ -256,6 +256,301 @@ class AccessRoutesTests(unittest.TestCase):
             "no-store",
         )
 
+    def test_shared_signed_pdf_can_be_verified(self):
+        metadata = {
+            "filename": "signed-document.pdf",
+            "mime": "application/pdf",
+        }
+        pdf_bytes = b"%PDF-1.7 dummy signed PDF content"
+
+        shared_item = {
+            "category": "document",
+            "source_file_id": "archive-789",
+        }
+
+        verification_result = {
+            "status": "valid",
+            "signer": {
+                "user_id": 2,
+                "username": "document_owner",
+            },
+            "signed_at": "2026-11-28T09:30:00+00:00",
+            "reason": None,
+            "fingerprint": "AAAA BBBB",
+            "document_digest": "00" * 32,
+        }
+
+        with (
+            patch.object(
+                self.access_routes,
+                "open_shared_item",
+                return_value=(metadata, pdf_bytes),
+            ) as open_item,
+            patch.object(
+                self.access_routes,
+                "_get_shared_item_for_verification",
+                return_value=shared_item,
+            ) as shared_lookup,
+            patch.object(
+                self.access_routes,
+                "verify_pdf",
+                return_value=verification_result,
+            ) as verify,
+            patch.object(
+                self.access_routes.db,
+                "record_signature_event",
+            ) as record_event,
+        ):
+            response = self.post_shared_item(
+                self.make_data(mode="verify")
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.mimetype, "text/html")
+
+        page = response.get_data(as_text=True)
+
+        self.assertIn("16:30:00 WIB", page)
+        self.assertIn("AAAA BBBB", page)
+
+        open_item.assert_called_once()
+        shared_lookup.assert_called_once_with(
+            requester_id=1,
+            request_id="request-123",
+            item_id="item-456",
+        )
+        verify.assert_called_once_with(pdf_bytes)
+
+        record_event.assert_called_once_with(
+            1,
+            "archive-789",
+            "verified",
+        )
+
+        self.assertEqual(
+            response.headers["Cache-Control"],
+            "no-store",
+        )
+        self.assertEqual(
+            response.headers["X-Content-Type-Options"],
+            "nosniff",
+        )
+
+
+
+    def test_unsigned_shared_pdf_returns_no_signature(self):
+        metadata = {
+            "filename": "unsigned-document.pdf",
+            "mime": "application/pdf",
+        }
+        pdf_bytes = b"%PDF-1.7 dummy unsigned PDF"
+
+        shared_item = {
+            "category": "document",
+            "source_file_id": "archive-unsigned-123",
+        }
+
+        no_signature_result = {
+            "status": "no_signature",
+            "signer": None,
+            "signed_at": None,
+            "reason": None,
+            "fingerprint": None,
+            "document_digest": None,
+        }
+
+        with (
+            patch.object(
+                self.access_routes,
+                "open_shared_item",
+                return_value=(metadata, pdf_bytes),
+            ) as open_item,
+            patch.object(
+                self.access_routes,
+                "_get_shared_item_for_verification",
+                return_value=shared_item,
+            ),
+            patch.object(
+                self.access_routes,
+                "verify_pdf",
+                return_value=no_signature_result,
+            ) as verify,
+            patch.object(
+                self.access_routes.db,
+                "record_signature_event",
+            ) as record_event,
+        ):
+            response = self.post_shared_item(
+                self.make_data(mode="verify")
+            )
+
+        self.assertEqual(response.status_code, 200)
+
+        page = response.get_data(as_text=True)
+        self.assertIn("No digital signature found", page)
+
+        open_item.assert_called_once()
+        verify.assert_called_once_with(pdf_bytes)
+
+        record_event.assert_called_once_with(
+            1,
+            "archive-unsigned-123",
+            "verify_failed",
+        )
+
+        self.assertEqual(
+            response.headers["Cache-Control"],
+            "no-store",
+        )
+
+
+
+    def test_non_pdf_shared_file_cannot_be_verified(self):
+        metadata = {
+            "filename": "medical-record.txt",
+            "mime": "text/plain",
+        }
+
+        shared_item = {
+            "category": "document",
+            "source_file_id": "archive-789",
+        }
+
+        with (
+            patch.object(
+                self.access_routes,
+                "open_shared_item",
+                return_value=(metadata, b"dummy text content"),
+            ) as open_item,
+            patch.object(
+                self.access_routes,
+                "_get_shared_item_for_verification",
+                return_value=shared_item,
+            ) as shared_lookup,
+            patch.object(
+                self.access_routes,
+                "verify_pdf",
+            ) as verify,
+            patch.object(
+                self.access_routes.db,
+                "record_signature_event",
+            ) as record_event,
+        ):
+            response = self.post_shared_item(
+                self.make_data(mode="verify")
+            )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn(
+            "bukan dokumen PDF",
+            response.get_data(as_text=True),
+        )
+
+        open_item.assert_called_once()
+        shared_lookup.assert_called_once()
+        verify.assert_not_called()
+        record_event.assert_not_called()
+
+    def test_database_error_while_checking_shared_item_returns_503(self):
+        metadata = {
+            "filename": "document.pdf",
+            "mime": "application/pdf",
+        }
+
+        with (
+            patch.object(
+                self.access_routes,
+                "open_shared_item",
+                return_value=(metadata, b"%PDF-1.7 dummy PDF"),
+            ),
+            patch.object(
+                self.access_routes,
+                "_get_shared_item_for_verification",
+                side_effect=sqlite3.OperationalError("dummy database error"),
+            ),
+            patch.object(
+                self.access_routes,
+                "verify_pdf",
+            ) as verify_mock,
+        ):
+            response = self.post_shared_item(
+                self.make_data(mode="verify")
+            )
+
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(
+            response.headers.get("Cache-Control"),
+            "no-store",
+        )
+        verify_mock.assert_not_called()
+
+    def test_shared_verification_audit_failure_does_not_hide_result(self):
+        metadata = {
+            "filename": "signed-document.pdf",
+            "mime": "application/pdf",
+        }
+        pdf_bytes = b"%PDF-1.7 dummy PDF"
+
+        shared_item = {
+            "category": "document",
+            "source_file_id": "archive-789",
+        }
+
+        verification_result = {
+            "status": "valid",
+            "signer": {
+                "user_id": 2,
+                "username": "document_owner",
+            },
+            "signed_at": "2026-11-28T09:30:00+00:00",
+            "reason": None,
+            "fingerprint": "AAAA BBBB",
+            "document_digest": "00" * 32,
+        }
+
+        with (
+            patch.object(
+                self.access_routes,
+                "open_shared_item",
+                return_value=(metadata, pdf_bytes),
+            ),
+            patch.object(
+                self.access_routes,
+                "_get_shared_item_for_verification",
+                return_value=shared_item,
+            ),
+            patch.object(
+                self.access_routes,
+                "verify_pdf",
+                return_value=verification_result,
+            ),
+            patch.object(
+                self.access_routes.db,
+                "record_signature_event",
+                side_effect=RuntimeError("Audit database unavailable"),
+            ) as record_event,
+        ):
+            response = self.post_shared_item(
+                self.make_data(mode="verify")
+            )
+
+        record_event.assert_called_once_with(
+            1,
+            "archive-789",
+            "verified",
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(
+            "Signature valid",
+            response.get_data(as_text=True),
+        )
+        self.assertEqual(
+            response.headers["Cache-Control"],
+            "no-store",
+        )
+
+
     def test_key_verification_errors_return_400(self):
         errors = (
             KeyUnlockError,
