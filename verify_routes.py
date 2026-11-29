@@ -18,8 +18,8 @@ from flask import (
 from crypto_core import InvalidEnvelopeError, decrypt_blob
 from db import (
     get_medical_file,
-    get_signed_file_ids_for_owner,
     get_user_by_id,
+    record_signature_event,
 )
 from file_payload import unpack_file_payload
 from pdf_verify import verify_pdf
@@ -89,6 +89,27 @@ def _render_verify(
         ),
         status,
     )
+
+
+def _record_verification_event(actor_id, file_id, result=None):
+    """Record a verification attempt without interrupting its result."""
+    action = (
+        "verified"
+        if result is not None and result.get("status") == "valid"
+        else "verify_failed"
+    )
+
+    try:
+        record_signature_event(
+            actor_id,
+            file_id,
+            action,
+        )
+
+    except Exception:
+        current_app.logger.error(
+            "PDF verification completed but audit recording failed."
+        )
 
 
 def _server_error():
@@ -177,7 +198,13 @@ def verify_uploaded_pdf():
                 status=400,
             )
 
-        result = verify_pdf(pdf_bytes)
+        try:
+            result = verify_pdf(pdf_bytes)
+        except InvalidPdfError:
+            _record_verification_event(user_id, None)
+            raise
+
+        _record_verification_event(user_id, None, result)
 
         return _render_verify(result=result)
 
@@ -196,7 +223,7 @@ def verify_uploaded_pdf():
     methods=["GET"],
 )
 def verify_archive(file_id):
-    """Verify a signed PDF stored in the current user's archives."""
+    """Verify a PDF stored in the current user's archives."""
     user_id = current_user_id()
 
     if user_id is None:
@@ -219,12 +246,6 @@ def verify_archive(file_id):
         if record["category"] not in {"identity", "document"}:
             return "This archive category cannot be verified.", 400
 
-        # A regular uploaded PDF is not necessarily a signed archive.
-        signed_file_ids = get_signed_file_ids_for_owner(user_id)
-
-        if record["id"] not in signed_file_ids:
-            return "Signed archive not found.", 404
-
     except Exception:
         return _server_error()
 
@@ -235,7 +256,7 @@ def verify_archive(file_id):
     }
 
     try:
-        # Signed archives are stored as encrypted envelope sets.
+        # Archives are stored as encrypted envelope sets.
         # AES is the default algorithm for retrieval.
         envelope = read_envelope(
             record["aes_storage_name"]
@@ -266,7 +287,17 @@ def verify_archive(file_id):
                 show_upload_form=False,
             )
 
-        result = verify_pdf(file_bytes)
+        try:
+            result = verify_pdf(file_bytes)
+        except InvalidPdfError:
+            _record_verification_event(user_id, record["id"])
+            raise
+
+        _record_verification_event(
+            user_id,
+            record["id"],
+            result,
+        )
 
         return _render_verify(
             result=result,

@@ -639,11 +639,48 @@ class TestVerifyRoutes(unittest.TestCase):
 
         self.assert_no_store(response)
 
+
     def test_verification_does_not_modify_database(self):
         self.login()
 
-        with closing(db.get_connection()) as connection:
-            before = tuple(connection.iterdump())
+        def snapshot_non_audit_tables():
+            with closing(db.get_connection()) as connection:
+                tables = connection.execute(
+                    """
+                    SELECT name
+                    FROM sqlite_master
+                    WHERE type = 'table'
+                        AND name NOT LIKE 'sqlite_%'
+                        AND name != 'signature_audit_log'
+                    """
+                ).fetchall()
+
+                snapshot = {}
+
+                for table_row in tables:
+                    table_name = table_row[0]
+                    escaped_name = table_name.replace('"', '""')
+
+                    rows = connection.execute(
+                        f'SELECT * FROM "{escaped_name}"'
+                    ).fetchall()
+
+                    snapshot[table_name] = tuple(
+                        tuple(row) for row in rows
+                    )
+
+                audit_count = connection.execute(
+                    """
+                    SELECT COUNT(*)
+                    FROM signature_audit_log
+                    """
+                ).fetchone()[0]
+
+                return snapshot, audit_count
+
+        before_tables, before_audit_count = (
+            snapshot_non_audit_tables()
+        )
 
         result = {
             "status": "no_signature",
@@ -660,20 +697,26 @@ class TestVerifyRoutes(unittest.TestCase):
         ):
             response = self.upload_pdf()
 
-        with closing(db.get_connection()) as connection:
-            after = tuple(connection.iterdump())
-
-        self.assertEqual(
-            response.status_code,
-            200,
+        after_tables, after_audit_count = (
+            snapshot_non_audit_tables()
         )
 
+        self.assertEqual(response.status_code, 200)
+
+        # Verification must not modify any other database table.
         self.assertEqual(
-            before,
-            after,
+            before_tables,
+            after_tables,
+        )
+
+        # A no_signature result must create one verify_failed event.
+        self.assertEqual(
+            after_audit_count,
+            before_audit_count + 1,
         )
 
         self.assert_no_store(response)
+
 
 
 if __name__ == "__main__":
