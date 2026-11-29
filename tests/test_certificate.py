@@ -653,20 +653,40 @@ class TestCertificateBuilder(unittest.TestCase):
         shutil.which("openssl"),
         "OpenSSL unavailable",
     )
+
     def test_openssl_inspection(self):
-        result = subprocess.run(
-            [
-                "openssl",
-                "x509",
-                "-inform",
-                "DER",
-                "-noout",
-                "-text",
-            ],
-            input=self.cert,
-            capture_output=True,
-            timeout=10,
-            check=True,
+        with tempfile.TemporaryDirectory() as directory:
+            cert_path = Path(directory) / "certificate.der"
+            cert_path.write_bytes(self.cert)
+
+            result = subprocess.run(
+                [
+                    "openssl",
+                    "x509",
+                    "-inform", "DER",
+                    "-in", str(cert_path),
+                    "-noout",
+                    "-text",
+                ],
+                capture_output=True,
+                timeout=10,
+                check=False,
+            )
+
+            self.assertEqual(
+                result.returncode,
+                0,
+                result.stderr.decode(errors="replace"),
+            )
+
+        self.assertIn(b"Version: 3", result.stdout)
+        self.assertIn(b"sha256WithRSAEncryption", result.stdout)
+        self.assertIn(b"CA:FALSE", result.stdout)
+        self.assertIn(b"Digital Signature", result.stdout)
+
+        self.assertTrue(
+            b"Non Repudiation" in result.stdout
+            or b"Content Commitment" in result.stdout
         )
 
         self.assertIn(
@@ -2224,21 +2244,21 @@ class TestCertificateParser(unittest.TestCase):
 
             key_path = root / "public.pem"
             signature_path = root / "signature.bin"
+            tbs_path = root / "tbs.der"
 
             key_path.write_bytes(public_key_pem)
             signature_path.write_bytes(signature)
+            tbs_path.write_bytes(tbs_der)
 
             return subprocess.run(
                 [
                     "openssl",
                     "dgst",
                     "-sha256",
-                    "-verify",
-                    str(key_path),
-                    "-signature",
-                    str(signature_path),
+                    "-verify", str(key_path),
+                    "-signature", str(signature_path),
+                    str(tbs_path),
                 ],
-                input=tbs_der,
                 capture_output=True,
                 timeout=15,
                 check=False,
@@ -2958,25 +2978,33 @@ class TestCertificateParser(unittest.TestCase):
         shutil.which("openssl"),
         "OpenSSL unavailable",
     )
-    def test_openssl_parsed_certificate_self_signature(self):
-        parsed = parse_certificate(
-            self.medimo_cert
-        )
 
-        inspection = subprocess.run(
-            [
-                "openssl",
-                "x509",
-                "-inform",
-                "DER",
-                "-pubkey",
-                "-noout",
-            ],
-            input=self.medimo_cert,
-            capture_output=True,
-            timeout=15,
-            check=True,
-        )
+    def test_openssl_parsed_certificate_self_signature(self):
+        parsed = parse_certificate(self.medimo_cert)
+
+        with tempfile.TemporaryDirectory() as directory:
+            cert_path = Path(directory) / "certificate.der"
+            cert_path.write_bytes(self.medimo_cert)
+
+            inspection = subprocess.run(
+                [
+                    "openssl",
+                    "x509",
+                    "-inform", "DER",
+                    "-in", str(cert_path),
+                    "-pubkey",
+                    "-noout",
+                ],
+                capture_output=True,
+                timeout=15,
+                check=False,
+            )
+
+            self.assertEqual(
+                inspection.returncode,
+                0,
+                inspection.stderr.decode(errors="replace"),
+            )
 
         openssl_key = RSA.import_key(
             inspection.stdout
@@ -3025,6 +3053,7 @@ class TestCertificateParser(unittest.TestCase):
         shutil.which("openssl"),
         "OpenSSL unavailable",
     )
+    
     def test_openssl_external_issuer_signature(self):
         cert, original_tbs, original_issuer, signature = (
             self.fixture(
@@ -3050,20 +3079,29 @@ class TestCertificateParser(unittest.TestCase):
             signature,
         )
 
-        inspection = subprocess.run(
-            [
-                "openssl",
-                "x509",
-                "-inform",
-                "DER",
-                "-pubkey",
-                "-noout",
-            ],
-            input=cert,
-            capture_output=True,
-            timeout=15,
-            check=True,
-        )
+        with tempfile.TemporaryDirectory() as directory:
+            cert_path = Path(directory) / "certificate.der"
+            cert_path.write_bytes(cert)
+
+            inspection = subprocess.run(
+                [
+                    "openssl",
+                    "x509",
+                    "-inform", "DER",
+                    "-in", str(cert_path),
+                    "-pubkey",
+                    "-noout",
+                ],
+                capture_output=True,
+                timeout=15,
+                check=False,
+            )
+
+            self.assertEqual(
+                inspection.returncode,
+                0,
+                inspection.stderr.decode(errors="replace"),
+            )
 
         subject_key = RSA.import_key(
             inspection.stdout
