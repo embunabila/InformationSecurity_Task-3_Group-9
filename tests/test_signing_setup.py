@@ -1,3 +1,4 @@
+
 import importlib
 import os
 import sqlite3
@@ -9,11 +10,7 @@ from unittest.mock import patch
 
 
 class _NavLinkParser(HTMLParser):
-    """Collect (href, text) of every <a> inside <nav class="nav">.
-
-    Reads the rendered HTML, so whitespace and line breaks in the
-    template do not matter.
-    """
+    """Collect (href, text) of every <a> inside <nav class="nav">."""
 
     def __init__(self):
         super().__init__()
@@ -130,14 +127,24 @@ class SigningSetupTests(_AppTestCase):
 
         self.assertIn("/verify", hrefs)
         verify_text = links[hrefs.index("/verify")][1]
-        # The icon is part of the link text, so only check the label.
         self.assertTrue(verify_text.endswith("Verify PDF"), verify_text)
 
     def test_verify_pdf_link_is_last_in_menu(self):
         hrefs = [href for href, _ in _nav_links(self._dashboard_html())]
 
         self.assertEqual(hrefs[-1], "/verify")
-        self.assertEqual(hrefs[-2], "/shared")
+        self.assertEqual(hrefs[-2], "/sign")
+
+    def test_sign_document_link_is_above_verify_pdf(self):
+        links = _nav_links(self._dashboard_html())
+        hrefs = [href for href, _ in links]
+
+        self.assertIn("/sign", hrefs)
+        self.assertIn("/verify", hrefs)
+        self.assertEqual(hrefs.index("/sign") + 1, hrefs.index("/verify"))
+
+        sign_text = links[hrefs.index("/sign")][1]
+        self.assertTrue(sign_text.endswith("Sign Document"), sign_text)
 
     def test_old_menu_links_still_present(self):
         hrefs = [href for href, _ in _nav_links(self._dashboard_html())]
@@ -171,8 +178,16 @@ class ArchivesSignedFieldTests(_AppTestCase):
             "INSERT INTO medical_files (id, owner_id, category, "
             "aes_storage_name, des_storage_name, rc4_storage_name) "
             "VALUES (?, ?, ?, ?, ?, ?)",
-            [(file_id, owner_id, category,
-              f"{file_id}-aes", f"{file_id}-des", f"{file_id}-rc4")],
+            [
+                (
+                    file_id,
+                    owner_id,
+                    category,
+                    f"{file_id}-aes",
+                    f"{file_id}-des",
+                    f"{file_id}-rc4",
+                )
+            ],
         )
 
     def _add_signature(self, signed_file_id, signer_id, source_file_id=None):
@@ -180,15 +195,26 @@ class ArchivesSignedFieldTests(_AppTestCase):
             "INSERT INTO document_signatures (id, signed_file_id, "
             "source_file_id, signer_id, fingerprint, document_digest, "
             "signed_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-            [(f"sig-{signed_file_id}", signed_file_id, source_file_id,
-              signer_id, "AAAA BBBB", "00" * 32,
-              "2026-11-28T09:30:00+00:00")],
+            [
+                (
+                    f"sig-{signed_file_id}",
+                    signed_file_id,
+                    source_file_id,
+                    signer_id,
+                    "AAAA BBBB",
+                    "00" * 32,
+                    "2026-11-28T09:30:00+00:00",
+                )
+            ],
         )
 
     def _archives(self):
         response = self.client.get("/archives")
         self.assertEqual(response.status_code, 200)
-        return {item["id"]: item for item in response.get_json()["archives"]}
+        return {
+            item["id"]: item
+            for item in response.get_json()["archives"]
+        }
 
     # --- db.get_signed_file_ids_for_owner ---
 
@@ -204,9 +230,13 @@ class ArchivesSignedFieldTests(_AppTestCase):
         self._add_signature("signed", 1, "source")
         self._add_signature("other-signed", 2, "other-source")
 
-        self.assertEqual(self.db_module.get_signed_file_ids_for_owner(1), {"signed"})
         self.assertEqual(
-            self.db_module.get_signed_file_ids_for_owner(2), {"other-signed"}
+            self.db_module.get_signed_file_ids_for_owner(1),
+            {"signed"},
+        )
+        self.assertEqual(
+            self.db_module.get_signed_file_ids_for_owner(2),
+            {"other-signed"},
         )
 
     def test_db_uses_one_query(self):
@@ -227,7 +257,11 @@ class ArchivesSignedFieldTests(_AppTestCase):
             result = self.db_module.get_signed_file_ids_for_owner(1)
 
         self.assertEqual(len(result), 5)
-        selects = [s for s in statements if s.lstrip().upper().startswith("SELECT")]
+        selects = [
+            statement
+            for statement in statements
+            if statement.lstrip().upper().startswith("SELECT")
+        ]
         self.assertEqual(len(selects), 1)
 
     # --- GET /archives ---
@@ -257,7 +291,10 @@ class ArchivesSignedFieldTests(_AppTestCase):
     def test_archive_fields_are_unchanged_plus_signed(self):
         self._add_file("file-a", 1)
         item = self._archives()["file-a"]
-        self.assertEqual(set(item), {"id", "category", "created_at", "signed"})
+        self.assertEqual(
+            set(item),
+            {"id", "category", "created_at", "signed"},
+        )
 
     def test_signed_lookup_runs_once_for_all_archives(self):
         for number in range(5):
@@ -277,8 +314,15 @@ class ArchivesSignedFieldTests(_AppTestCase):
         self._add_signature("signed", 1)
         fail = AssertionError("/archives must not read or decrypt files")
 
-        with patch.object(self.app_module, "read_envelope", side_effect=fail), \
-                patch.object(self.app_module, "decrypt_blob", side_effect=fail):
+        with patch.object(
+            self.app_module,
+            "read_envelope",
+            side_effect=fail,
+        ), patch.object(
+            self.app_module,
+            "decrypt_blob",
+            side_effect=fail,
+        ):
             archives = self._archives()
 
         self.assertIs(archives["signed"]["signed"], True)

@@ -1,3 +1,4 @@
+
 {% extends "app_base.html" %}
 {% block title %}Access requests — Medimo{% endblock %}
 
@@ -125,6 +126,10 @@
                                         <input type="checkbox" id="file-{{ req.id }}-{{ file.id }}" name="file_ids" value="{{ file.id }}" style="width:auto">
                                         <label for="file-{{ req.id }}-{{ file.id }}" style="display:inline;font-weight:400">
                                             Uploaded {{ file.created_at }} · ID {{ file.id[:8] }}
+
+                                            {% if file.signed %}
+                                                <span class="signed-label">· Bertanda Tangan ✓</span>
+                                            {% endif %}
                                         </label>
                                     </span>
                                 {% endfor %}
@@ -163,4 +168,12 @@
         <p class="notice">Nobody has asked for your data yet.</p>
     {% endif %}
 </section>
+
+<style>
+.signed-label {
+    color: #21845a;
+    font-weight: 600;
+    font-size: 12px;
+}
+</style>
 {% endblock %}

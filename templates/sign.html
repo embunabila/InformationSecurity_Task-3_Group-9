@@ -17,7 +17,6 @@
 
 <div class="sign-layout">
 
-    <!-- Introduction -->
     <div class="card panel sign-intro">
         <div class="profile-intro">
             <span class="icon" aria-hidden="true">✍</span>
@@ -46,7 +45,6 @@
         </div>
     </div>
 
-    <!-- Signing form -->
     <div class="card panel sign-panel">
 
         <div class="section-title" style="margin-top:0">
@@ -61,13 +59,15 @@
 
         <form id="sign-form" class="stack">
 
+            <input
+                type="hidden"
+                name="csrf_token"
+                value="{{ csrf_token }}"
+            >
+
             <label for="document-select">Available documents</label>
 
-            <select
-                id="document-select"
-                name="file_id"
-                required
-            >
+            <select id="document-select" name="file_id" required>
                 <option value="">Select a document</option>
 
                 {% for doc in documents %}
@@ -246,6 +246,21 @@
     font-size: 13px;
 }
 
+#sign-message.success {
+    background: #eaf8ef;
+    color: #267443;
+}
+
+#sign-message.error {
+    background: #fff0f0;
+    color: #a83232;
+}
+
+#sign-button:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+}
+
 @media(max-width: 850px) {
     .sign-layout {
         grid-template-columns: 1fr;
@@ -260,13 +275,19 @@
     const form = document.getElementById("sign-form");
     const password = document.getElementById("sign-password");
     const message = document.getElementById("sign-message");
+    const button = document.getElementById("sign-button");
 
     if (!select || !form || !preview) return;
 
-    select.addEventListener("change", () => {
+    function showMessage(text, type = "") {
+        message.textContent = text;
+        message.className = type;
+    }
+
+    function updatePreview() {
         const option = select.selectedOptions[0];
 
-        message.textContent = "";
+        showMessage("");
 
         if (!select.value || !option) {
             preview.innerHTML = `
@@ -309,7 +330,7 @@
 
         const status = document.createElement("span");
         status.className = "eyebrow";
-        status.textContent = "READY FOR REVIEW";
+        status.textContent = "READY FOR SIGNING";
 
         preview.replaceChildren(
             intro,
@@ -317,19 +338,100 @@
             dateInfo,
             status
         );
-    });
+    }
 
-    form.addEventListener("submit", (event) => {
+    select.addEventListener("change", updatePreview);
+
+    // Automatically select a document passed from My Archives.
+    const params = new URLSearchParams(window.location.search);
+    const requestedFileId = params.get("file_id");
+
+    if (requestedFileId) {
+        const matchingOption = Array.from(select.options).find(
+            option =>
+                option.value === requestedFileId &&
+                !option.disabled
+        );
+
+        if (matchingOption) {
+            select.value = requestedFileId;
+            updatePreview();
+        } else {
+            showMessage(
+                "The selected document is unavailable or has already been signed.",
+                "error"
+            );
+        }
+    }
+
+    // Submit signing request to the Flask backend.
+    form.addEventListener("submit", async (event) => {
         event.preventDefault();
 
-        if (!select.value || !password.value) {
-            message.textContent =
-                "Please select a document and enter your password.";
+        const fileId = select.value;
+        const signingPassword = password.value;
+
+        if (!fileId || !signingPassword) {
+            showMessage(
+                "Please select a document and enter your password.",
+                "error"
+            );
             return;
         }
 
-        message.textContent =
-            "Signing service is not connected yet.";
+        const csrfToken = form.querySelector(
+            'input[name="csrf_token"]'
+        ).value;
+
+        button.disabled = true;
+        button.textContent = "Signing document...";
+        showMessage("Please wait while your document is being signed.");
+
+        try {
+            const formData = new FormData();
+            formData.append("password", signingPassword);
+            formData.append("csrf_token", csrfToken);
+
+            const response = await fetch(
+                `/archives/${encodeURIComponent(fileId)}/sign`,
+                {
+                    method: "POST",
+                    body: formData,
+                    credentials: "same-origin"
+                }
+            );
+
+            const result = await response.json();
+
+            if (!response.ok) {
+                throw new Error(
+                    result.error || "Document signing failed."
+                );
+            }
+
+            password.value = "";
+
+            showMessage(
+                result.message || "Document successfully signed.",
+                "success"
+            );
+
+            button.textContent = "✓ Signed successfully";
+
+            // Refresh the document list to reflect its signed status.
+            setTimeout(() => {
+                window.location.href = "/sign";
+            }, 1200);
+
+        } catch (error) {
+            showMessage(
+                error.message || "An unexpected error occurred.",
+                "error"
+            );
+
+            button.disabled = false;
+            button.textContent = "✍ Sign document";
+        }
     });
 })();
 </script>

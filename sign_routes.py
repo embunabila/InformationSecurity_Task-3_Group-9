@@ -1,14 +1,42 @@
 
-from flask import Blueprint, render_template, session, redirect, url_for, current_app
+import hmac
 import sqlite3
+
+from flask import (
+    Blueprint,
+    current_app,
+    jsonify,
+    redirect,
+    render_template,
+    request,
+    session,
+    url_for,
+)
 
 from db import (
     get_user_by_id,
     get_medical_files_for_owner,
+    get_medical_file,
     get_signed_file_ids_for_owner,
+)
+from document_signing import sign_archive
+from share_errors import (
+    AlreadySignedError,
+    InvalidPdfError,
+    KeyExpiredError,
+    KeyUnlockError,
 )
 
 sign_bp = Blueprint("sign", __name__)
+
+
+def _no_store(response):
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+def _error(message, status):
+    return _no_store(jsonify({"error": message})), status
 
 
 @sign_bp.route("/sign", methods=["GET"])
@@ -29,7 +57,11 @@ def sign_page():
         signed_ids = get_signed_file_ids_for_owner(user_id)
 
     except sqlite3.Error:
-        return "Daftar dokumen tidak dapat diakses. Coba lagi nanti.", 503
+        return _no_store(
+            current_app.make_response(
+                ("Daftar dokumen tidak dapat diakses. Coba lagi nanti.", 503)
+            )
+        )
 
     documents = [
         {
@@ -49,5 +81,119 @@ def sign_page():
         )
     )
 
-    response.headers["Cache-Control"] = "no-store"
-    return response
+    return _no_store(response)
+
+
+@sign_bp.route(
+    "/archives/<file_id>/sign",
+    methods=["POST"],
+)
+def sign_document(file_id):
+    user_id = session.get("user_id")
+
+    # 1. Authentication
+    if user_id is None:
+        return redirect(url_for("login"))
+
+    try:
+        user = get_user_by_id(user_id)
+    except sqlite3.Error:
+        return _error("Akun tidak dapat diperiksa.", 503)
+
+    if user is None:
+        session.clear()
+        return redirect(url_for("login"))
+
+    # 2. CSRF validation
+    expected_token = session.get("csrf_token")
+    submitted_token = request.form.get("csrf_token", "")
+
+    if (
+        not isinstance(expected_token, str)
+        or not hmac.compare_digest(
+            submitted_token.encode("utf-8"),
+            expected_token.encode("utf-8"),
+        )
+    ):
+        return _error(
+            "Form tidak valid. Muat ulang halaman dan coba lagi.",
+            400,
+        )
+
+    # 3. Validate password
+    password = request.form.get("password", "")
+
+    if not password:
+        return _error("Password signing wajib diisi.", 400)
+
+    # 4. Verify archive ownership
+    try:
+        archive = get_medical_file(file_id, user_id)
+    except sqlite3.Error:
+        return _error("Arsip tidak dapat diakses.", 503)
+
+    if archive is None:
+        return _error("Arsip tidak ditemukan.", 404)
+
+    # 5. Reject unsupported category
+    if archive["category"] not in {"identity", "document"}:
+        return _error(
+            "Kategori video tidak dapat ditandatangani.",
+            400,
+        )
+
+    # 6. Sign archive
+    try:
+        signed_file_id = sign_archive(
+            owner_id=user_id,
+            file_id=file_id,
+            password=password,
+            master_key=current_app.config["MASTER_KEY"],
+        )
+
+    except KeyUnlockError:
+        return _error(
+            "Password signing tidak dapat diverifikasi.",
+            400,
+        )
+
+    except KeyExpiredError:
+        return _error(
+            "Signing key sudah kedaluwarsa.",
+            400,
+        )
+
+    except AlreadySignedError:
+        return _error(
+            "Dokumen sudah memiliki tanda tangan digital.",
+            409,
+        )
+
+    except InvalidPdfError:
+        return _error(
+            "Dokumen bukan PDF valid atau tidak dapat ditandatangani.",
+            400,
+        )
+
+    except sqlite3.Error:
+        return _error(
+            "Dokumen gagal disimpan. Coba lagi nanti.",
+            503,
+        )
+
+    except (ValueError, RuntimeError, OSError):
+        current_app.logger.exception("Document signing failed.")
+        return _error(
+            "Dokumen gagal ditandatangani. Coba lagi nanti.",
+            503,
+        )
+
+    # 7. Return signed archive ID
+    return _no_store(
+        jsonify(
+            {
+                "message": "Dokumen berhasil ditandatangani.",
+                "signed_file_id": signed_file_id,
+            }
+        )
+    ), 201
