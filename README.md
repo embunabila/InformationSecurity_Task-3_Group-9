@@ -19,20 +19,21 @@
 
 ## Project Overview
 
-Medimo is a web-based Personal Health Record (PHR) application that allows users to securely store and manage their personal health information in one place. It is designed for people who need convenient access to their medical records, such as laboratory results, prescriptions, identity documents, and symptom videos during medical consultations.
+Medimo is a web-based Personal Health Record (PHR) application that allows users to securely store and manage their personal health information in one place.
 
-The project demonstrates authentication, data ownership, encryption at rest, and integrity verification using AES, DES, and RC4.
+This repository contains **Assignment 3: digital signatures for PDF documents**. A patient often has to hand over a document, such as a referral letter or a lab result, and the receiver needs to know who handed it over and that it was not changed afterwards. Medimo lets a user sign an uploaded PDF with their own key, saves the signed PDF as a new archive, and lets anyone with the PDF check the signature, in Medimo or in a third-party PDF reader such as Adobe Acrobat Reader.
+
+Assignment 3 builds on the encrypted storage from Assignment 1 and the data sharing from Assignment 2. Those features are documented in their own repositories, linked at the end of this file.
 
 ## Features
 
-- **User authentication:** Register, log in, and log out securely.
-- **Health profile management:** Create and update personal health information, including date of birth, gender, contact information, allergies, health conditions, and routine medication.
-- **Medical file management:** Upload, retrieve, download, and delete personal files.
-- **Encryption at rest:** Store three independent encrypted copies of each supported record using AES, DES, and RC4.
-- **Integrity verification:** Use HMAC-SHA256 to detect tampering before decryption.
-- **Ownership enforcement:** Restrict access to records belonging to the authenticated user.
-- **Upload size limits:** Support uploads with a maximum file size of 25 MiB.
-- **CSRF protection:** Protect state-changing requests against cross-site request forgery.
+- **Signing key:** Each user has a separate RSA-3072 signing key with a self-signed X.509 certificate, shown on **My keys**. It is created automatically the first time the user signs, or manually with a button. The certificate can be downloaded as a `.cer` file.
+- **Signing a document:** On the dashboard or the **Sign Document** page, the user signs a PDF archive from the identity or document category by entering their password. The signed PDF is saved as a new archive named `<original name>-ttd.pdf`. The original archive is never changed.
+- **Embedded signature:** The signature is stored inside the PDF itself as a standard PDF signature (`adbe.pkcs7.detached`), together with the signer's certificate, the signing time, and a fixed signing statement.
+- **Verification:** A PDF can be verified from the **Verify PDF** page (upload any PDF), from an archive on the dashboard, or from data shared with the user. Medimo shows whether the signature is valid, who signed it and when, or why it fails.
+- **Signed labels:** Signed archives are marked on the access request and shared data pages, so the receiver knows the document carries a signature.
+- **Third-party verification:** Signed PDFs open in Adobe Acrobat Reader, which detects the signature and reports whether the document was changed after signing.
+- **Audit log:** Key generation, signing, and every verification result are recorded without any document content.
 
 ## Technology Stack
 
@@ -41,42 +42,44 @@ The project demonstrates authentication, data ownership, encryption at rest, and
 | Backend | Python, Flask |
 | Frontend | HTML, CSS, JavaScript, Jinja |
 | Database | SQLite |
-| Cryptography | PyCryptodome |
-| Password security | Werkzeug password hashing |
-| Key derivation | HKDF-SHA256 |
-| Integrity verification | HMAC-SHA256 |
+| Digital signature | RSASSA-PKCS1-v1_5 with SHA-256 (RSA-3072 signing key) |
+| Certificate and signature format | X.509 v3, CMS SignedData (DER), built in the project |
+| Key generation, hashing, private key encryption | PyCryptodome |
+| Private key protection | scrypt (N=2^17, r=8, p=1) |
+| PDF reading and writing | pypdf |
 
-## Encryption Design
+## Digital Signature Design
 
-Medimo uses three independent encrypted copies of each supported record to compare the processing cost and storage overhead of AES, DES, and RC4.
+| Part | Design |
+|---|---|
+| Signing key | A separate RSA-3072 key pair, not the Assignment 2 encryption key. The private key is encrypted with a key derived from the login password using scrypt and its own random salt, and has its own five-attempt lockout. |
+| Certificate | Self-signed X.509 v3 certificate with the username as the common name and `Medimo` as the organization, valid for 730 days. After it expires, Medimo refuses to sign with that key. |
+| Signature scheme | RSASSA-PKCS1-v1_5 with SHA-256 (RFC 8017). The encoding (EMSA-PKCS1-v1_5), signing, and verification logic are written in the project. PyCryptodome is used only for key generation, SHA-256, and private key encryption. |
+| What is signed | The SHA-256 digest of the whole PDF except the signature value, as given by the PDF `/ByteRange`. The digest, content type, and signing time are placed in CMS signed attributes, and those attributes are what the RSA key signs. |
+| Embedding | The signature is added as an incremental update, so the original bytes of the PDF stay unchanged. The update ends with a complete cross-reference section so that third-party readers can find the signature. |
+| Encoding | DER, X.509, and CMS structures are encoded and parsed by the project's own code (`der.py`, `certificate.py`, `cms.py`). |
+| Signer identity | Medimo identifies the signer by the SHA-256 fingerprint of the certificate's public key, looked up among the registered signing keys, not by the name written in the certificate. |
+| Storage | The signed PDF is encrypted at rest like any other archive (three copies with AES, DES, and RC4). The signature record (signer, fingerprint, document digest, signing time) is saved in the same database transaction. |
 
-The three copies are **not layered encryption**. Each algorithm independently encrypts the same original data.
+### Verification Results
 
-| Algorithm | Construction | Purpose |
-|---|---|---|
-| AES | AES-256-CBC with PKCS#7 padding | Primary algorithm for retrieving records |
-| DES | DES-CBC with PKCS#7 padding | Legacy algorithm for comparison |
-| RC4 | RC4 stream cipher | Legacy algorithm for comparison |
-
-All three constructions use HMAC-SHA256 for integrity verification. AES and DES use fresh random initialization vectors (IVs), while RC4 does not require an IV or block padding.
-
-A persistent 32-byte master key is loaded from the environment. HKDF-SHA256 derives separate encryption and authentication keys using random salts and algorithm-specific labels.
-
-The encrypted envelopes include format information and authenticate the relevant header, record context, and ciphertext. The backend supplies the expected owner and item context during decryption to help prevent encrypted records from being substituted across users or items.
-
-Authentication and ownership checks remain necessary even when cryptographic verification is enabled.
+| Result | Meaning |
+|---|---|
+| Valid | The document is unchanged and was signed by a registered Medimo user. The signer's username and the signing time (WIB) are shown. |
+| Modified | The signature is valid, but content was added to the PDF after it was signed. |
+| Unknown signer | The signature is mathematically valid, but the key does not belong to any registered Medimo user. |
+| No signature | The PDF has no digital signature. |
+| Unsupported | The PDF uses a signature format Medimo does not support, such as a different hash algorithm or key size. |
+| Invalid | The signature or the signed content was changed, or the signature is malformed. |
 
 ## Security Considerations and Limitations
 
-Medimo is an academic prototype, not a production-ready medical records platform.
+Medimo is an academic prototype, not a production-ready medical records platform. It should not be used with real patient information or exposed publicly without further security review and testing.
 
-- **DES and RC4 are insecure legacy algorithms.** They are included to satisfy the assignment's comparison requirements, not recommended for protecting real medical data.
-- **The application is not end-to-end encrypted.** The server holds the master key and can decrypt records.
-- **Master key loss prevents recovery** of records encrypted with that key. Changing the key without a proper migration process also makes existing records inaccessible.
-- **Storage overhead increases** because each record has three independent encrypted copies.
-- **File processing uses memory.** Large uploads may require substantial memory because payloads and multiple encrypted copies are processed.
-- **Rollback protection is limited.** Integrity verification detects unauthorized modifications but does not independently prevent an older, previously valid version of a record from being restored.
-- **The prototype has limited deployment hardening.** It should not be used with real patient information or exposed publicly without further security review and testing.
+- **Certificates are self-signed.** Third-party readers such as Adobe Acrobat Reader cannot confirm the signer's identity on their own and show the signature validity as unknown until the user trusts the certificate manually.
+- **No signing key renewal or revocation.** After the certificate expires the user cannot sign new documents, and there is no certificate revocation list or timestamping service.
+- **Only one invisible signature per document.** Medimo does not add a visible signature appearance, and a PDF that already has a signature cannot be signed again.
+- **Limited signature formats.** Medimo verifies only `adbe.pkcs7.detached` signatures with SHA-256 and RSA keys between 2048 and 4096 bits. Other formats are reported as unsupported.
 
 Use dummy data when running or demonstrating this project.
 
@@ -91,8 +94,8 @@ Use dummy data when running or demonstrating this project.
 ### 1. Clone the Repository
 
 ```bash
-git clone https://github.com/embunabila/InformationSecurity_Task-1_Group-9.git
-cd InformationSecurity_Task-1_Group-9
+git clone https://github.com/embunabila/InformationSecurity_Task-3_Group-9.git
+cd InformationSecurity_Task-3_Group-9
 ```
 
 ### 2. Create and Activate a Virtual Environment
@@ -122,6 +125,8 @@ python -m pip install -r requirements.txt
 ```powershell
 python db.py
 ```
+
+Run this again after deleting `medimo.db`; otherwise registering or logging in fails because the tables do not exist.
 
 ### 5. Configure the Environment Variables
 
@@ -159,6 +164,14 @@ Open the application in your browser:
 
 Register an account, log in, and use dummy information to explore the application.
 
+### Trying the PDF Signature Feature
+
+1. Log in and upload a dummy PDF in the **Identity** or **Document** category.
+2. Click **Tandatangani (PDF)** on that archive, or open **Sign Document** and choose the document. Enter your login password and confirm. A signing key is created automatically if you do not have one yet.
+3. A new archive named `<original name>-ttd.pdf` appears on the dashboard. Click **Verifikasi** on it to see the result.
+4. Download the signed PDF and upload it on **Verify PDF**. Change the PDF afterwards (for example, add a comment in a PDF reader and save it) and verify it again to see the result change.
+5. To check the signature in Adobe Acrobat Reader, open the signed PDF and look at the **Signature Panel**. To trust the signer, download the certificate from **My keys** and add it to Adobe's trusted certificates.
+
 ## Running Tests
 
 Run the test suite from the project root:
@@ -167,32 +180,33 @@ Run the test suite from the project root:
 python -m unittest discover -s tests -v
 ```
 
-The tests cover cryptographic operations, envelope validation, integrity verification, file payload handling, and selected application behaviors.
+The Assignment 3 tests cover DER encoding, certificates, CMS, RSASSA-PKCS1-v1_5 signing and verification, signing key storage and locking, PDF signing with real PDFs created by Word and Chrome (`tests/fixtures/`), the signing and verification pages, and attack cases such as changed content, moved signatures, fake certificates with the same name, and unsupported hash algorithms. `tests/test_signing_integration.py` signs and verifies PDFs end to end without mocks.
+
+Some certificate and CMS tests compare the output with the `openssl` command. They are skipped when `openssl` is not installed.
 
 ## Project Structure
 
+Files added for Assignment 3:
+
 ```text
-InformationSecurity_Task-1_Group-9/
-├── app.py                 # Flask routes and application logic
-├── config.py              # Master key configuration
-├── crypto_core.py         # AES, DES, RC4, and integrity verification
-├── crypto_tool.py         # Standalone cryptography utility
-├── db.py                  # SQLite database operations
-├── file_payload.py        # File metadata and payload handling
-├── storage.py             # Private encrypted file storage
-├── templates/             # HTML/Jinja templates
-├── static/                # CSS and JavaScript assets
-├── tests/                 # Automated tests
-├── docs/                  # Project design and cryptography contract
-├── requirements.txt       # Python dependencies
-└── README.md
+InformationSecurity_Task-3_Group-9/
+├── der.py                 # DER encoder and decoder
+├── certificate.py         # X.509 v3 self-signed certificates
+├── cms.py                 # CMS SignedData for PDF signatures
+├── signing_keys.py        # Signing keys, RSASSA-PKCS1-v1_5 signing and verification
+├── pdf_sign.py            # Signature placeholder, embedding, and sign_pdf
+├── pdf_verify.py          # Reading and verifying PDF signatures
+├── document_signing.py    # PDF validation and signing an archive
+├── sign_routes.py         # Sign Document page and signing route
+├── verify_routes.py       # Verify PDF page and archive verification
+├── templates/
+│   ├── sign.html          # Sign Document page
+│   └── verify.html        # Verify PDF page and verification results
+└── tests/
+    └── fixtures/          # Real PDFs created by Word and Chrome
 ```
 
-## Project Scope
-
-Medimo uses a single application role: the record owner. Doctor accounts, administrator roles, and record-sharing links are outside the current scope.
-
-The project focuses on demonstrating secure data handling, cryptographic integrity, ownership checks, and the practical trade-offs between different encryption algorithms.
+`db.py`, `keys_routes.py`, `request_routes.py`, `access_routes.py`, `share_errors.py`, `app.py`, and `static/js/archives.js` were also extended for signing keys, the signature tables, signed labels, and the dashboard buttons.
 
 ## Academic Context
 
@@ -200,13 +214,8 @@ This project was developed by **Group 9** for the **Information Security (I)** c
 
 **Lecturer:** Dr. Baskoro Adi Pratomo, S.Kom., M.Kom., Ph.D.
 
-### Team Members
+**Repository:** [InformationSecurity_Task-3_Group-9](https://github.com/embunabila/InformationSecurity_Task-3_Group-9)
 
-| No. | Student Name | Student ID |
-|---:|---|---|
-| 1 | Adelia Tanalina Yumna | 5025241078 |
-| 2 | Almira Nayla Felisitha | 5025241014 |
-| 3 | Embun Nabila Azzahra Rasendrya | 5025241009 |
-| 4 | Nuha Usama Okbah | 5025241005 |
+**Assignment 2 repository (data sharing):** [InformationSecurity_Task-2_Group-9](https://github.com/embunabila/InformationSecurity_Task-2_Group-9)
 
-**Repository:** [InformationSecurity_Task-1_Group-9](https://github.com/embunabila/InformationSecurity_Task-1_Group-9)
+**Assignment 1 repository (encrypted storage):** [InformationSecurity_Task-1_Group-9](https://github.com/embunabila/InformationSecurity_Task-1_Group-9)
