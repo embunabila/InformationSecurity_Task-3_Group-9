@@ -1,3 +1,4 @@
+
 import importlib
 import os
 import tempfile
@@ -147,6 +148,18 @@ class RequestRoutesTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 400)
         self.assertEqual(self.share_requests.get_outgoing_requests(REQUESTER_ID), [])
+
+    def test_signed_file_shows_signed_label(self):
+        self._pending_request()
+        self._login(OWNER_ID)
+
+        with patch(
+            "request_routes.get_signed_file_ids_for_owner",
+            return_value={FILE_ID},
+        ):
+            html = self._page()
+
+        self.assertIn("Bertanda Tangan ✓", html)
 
     def test_owner_approves_request(self):
         request_id = self._pending_request()

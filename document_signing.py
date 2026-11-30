@@ -1,5 +1,4 @@
 
-from datetime import datetime, timezone
 from io import BytesIO
 from pathlib import Path
 import logging
@@ -100,11 +99,6 @@ def validate_pdf(file_bytes: bytes) -> None:
         raise AlreadySignedError(
             "PDF sudah memiliki tanda tangan digital."
         )
-
-
-def _utc_now():
-    """Return an explicit UTC ISO-8601 timestamp."""
-    return datetime.now(timezone.utc).isoformat()
 
 
 def _get_safe_filename(filename):
@@ -296,7 +290,6 @@ def sign_archive(owner_id, file_id, password, master_key) -> str:
 
     # 10. Save medical_files and document_signatures
     #     in one database transaction.
-    created_at = _utc_now()
     signature_id = str(uuid.uuid4())
 
     connection = get_connection()
@@ -313,10 +306,9 @@ def sign_archive(owner_id, file_id, password, master_key) -> str:
                     category,
                     aes_storage_name,
                     des_storage_name,
-                    rc4_storage_name,
-                    created_at
+                    rc4_storage_name
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?)
                 """,
                 (
                     signed_file_id,
@@ -325,7 +317,6 @@ def sign_archive(owner_id, file_id, password, master_key) -> str:
                     storage_names["AES"],
                     storage_names["DES"],
                     storage_names["RC4"],
-                    created_at,
                 ),
             )
 

@@ -24,6 +24,7 @@ from share_errors import (
     AlreadySignedError,
     InvalidPdfError,
     KeyExpiredError,
+    KeyLockedError,
     KeyUnlockError,
 )
 
@@ -151,40 +152,54 @@ def sign_document(file_id):
             master_key=current_app.config["MASTER_KEY"],
         )
 
+    except KeyLockedError:
+        return _error(
+            "Terlalu banyak percobaan. Coba lagi dalam 15 menit.",
+            429,
+        )
+
     except KeyUnlockError:
         return _error(
-            "Password signing tidak dapat diverifikasi.",
+            "Password tidak dapat diverifikasi.",
             400,
         )
 
     except KeyExpiredError:
         return _error(
-            "Signing key sudah kedaluwarsa.",
+            "Kunci tanda tangan Anda sudah kedaluwarsa. Medimo belum mendukung pembuatan kunci baru.",
             400,
         )
 
     except AlreadySignedError:
         return _error(
-            "Dokumen sudah memiliki tanda tangan digital.",
+            "Dokumen ini sudah memiliki tanda tangan.",
             409,
         )
 
     except InvalidPdfError:
         return _error(
-            "Dokumen bukan PDF valid atau tidak dapat ditandatangani.",
+            "Berkas bukan PDF yang valid atau terkunci password.",
             400,
         )
 
     except sqlite3.Error:
+        current_app.logger.exception("Document signing database error.")
         return _error(
-            "Dokumen gagal disimpan. Coba lagi nanti.",
+            "Dokumen tidak dapat ditandatangani. Coba lagi nanti.",
             503,
         )
 
-    except (ValueError, RuntimeError, OSError):
+    except RuntimeError:
+        current_app.logger.exception("Document signing internal error.")
+        return _error(
+            "Dokumen tidak dapat ditandatangani. Coba lagi nanti.",
+            500,
+        )
+
+    except (ValueError, OSError):
         current_app.logger.exception("Document signing failed.")
         return _error(
-            "Dokumen gagal ditandatangani. Coba lagi nanti.",
+            "Dokumen tidak dapat ditandatangani. Coba lagi nanti.",
             503,
         )
 
