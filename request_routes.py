@@ -1,3 +1,4 @@
+
 """Routes for managing health record sharing requests."""
 
 import secrets
@@ -20,6 +21,7 @@ from crypto_core import InvalidEnvelopeError
 
 from db import (
     get_medical_files_for_owner,
+    get_signed_file_ids_for_owner,
     get_user_by_id,
 )
 from share_errors import ShareAccessError
@@ -103,6 +105,7 @@ def _load_page_data(user_id):
     outgoing = get_outgoing_requests(user_id)
 
     files = get_medical_files_for_owner(user_id)
+    signed_file_ids = get_signed_file_ids_for_owner(user_id)
 
     owner_files = {
         "identity": [],
@@ -114,7 +117,10 @@ def _load_page_data(user_id):
         category = file["category"]
 
         if category in owner_files:
-            owner_files[category].append(file)
+            file_data = dict(file)
+            file_data["signed"] = file["id"] in signed_file_ids
+
+            owner_files[category].append(file_data)
 
     return {
         "has_keypair": get_public_key(user_id) is not None,

@@ -18,6 +18,7 @@ from share_errors import (
     AlreadySignedError,
     InvalidPdfError,
     KeyExpiredError,
+    KeyLockedError,
     KeyUnlockError,
 )
 
@@ -349,6 +350,32 @@ class TestSignRoutes(unittest.TestCase):
 
         self.assertEqual(response.status_code, 400)
 
+        self.assertEqual(
+            response.get_json()["error"],
+            "Password tidak dapat diverifikasi.",
+        )
+
+    def test_post_sign_handles_key_locked_error(self):
+        self._login()
+
+        with patch(
+            "sign_routes.sign_archive",
+            side_effect=KeyLockedError(),
+        ):
+            response = self._post_sign()
+
+        self.assertEqual(response.status_code, 429)
+
+        self.assertEqual(
+            response.get_json()["error"],
+            "Terlalu banyak percobaan. Coba lagi dalam 15 menit.",
+        )
+
+        self.assertEqual(
+            response.headers["Cache-Control"],
+            "no-store",
+        )
+
     def test_post_sign_handles_expired_key(self):
         self._login()
 
@@ -359,6 +386,11 @@ class TestSignRoutes(unittest.TestCase):
             response = self._post_sign()
 
         self.assertEqual(response.status_code, 400)
+
+        self.assertEqual(
+            response.get_json()["error"],
+            "Kunci tanda tangan Anda sudah kedaluwarsa. Medimo belum mendukung pembuatan kunci baru.",
+        )
 
     def test_post_sign_handles_already_signed_pdf(self):
         self._login()
@@ -371,6 +403,11 @@ class TestSignRoutes(unittest.TestCase):
 
         self.assertEqual(response.status_code, 409)
 
+        self.assertEqual(
+            response.get_json()["error"],
+            "Dokumen ini sudah memiliki tanda tangan.",
+        )
+
     def test_post_sign_handles_invalid_pdf(self):
         self._login()
 
@@ -381,6 +418,11 @@ class TestSignRoutes(unittest.TestCase):
             response = self._post_sign()
 
         self.assertEqual(response.status_code, 400)
+
+        self.assertEqual(
+            response.get_json()["error"],
+            "Berkas bukan PDF yang valid atau terkunci password.",
+        )
 
     def test_post_sign_handles_database_error(self):
         self._login()
@@ -405,7 +447,35 @@ class TestSignRoutes(unittest.TestCase):
             response.get_data(as_text=True),
         )
 
-    def test_post_sign_handles_unexpected_error(self):
+    def test_post_sign_handles_runtime_error(self):
+        self._login()
+
+        with patch(
+            "sign_routes.sign_archive",
+            side_effect=RuntimeError(
+                "Simulated internal error"
+            ),
+        ):
+            response = self._post_sign()
+
+        self.assertEqual(response.status_code, 500)
+
+        self.assertEqual(
+            response.get_json()["error"],
+            "Dokumen tidak dapat ditandatangani. Coba lagi nanti.",
+        )
+
+        self.assertEqual(
+            response.headers["Cache-Control"],
+            "no-store",
+        )
+
+        self.assertNotIn(
+            "Simulated internal error",
+            response.get_data(as_text=True),
+        )
+
+    def test_post_sign_handles_unexpected_value_error(self):
         self._login()
 
         with patch(
@@ -421,6 +491,11 @@ class TestSignRoutes(unittest.TestCase):
         self.assertEqual(
             response.headers["Cache-Control"],
             "no-store",
+        )
+
+        self.assertNotIn(
+            "Simulated internal error",
+            response.get_data(as_text=True),
         )
 
 
