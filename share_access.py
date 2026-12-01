@@ -82,7 +82,7 @@ def open_shared_item(
 
     if key_info is None:
         raise ShareAccessError(
-            "Buat kunci di halaman Kunci saya terlebih dahulu."
+            "Create your key pair on the My keys page first."
         )
 
     # 4. Validate the key package against the request and fingerprint.

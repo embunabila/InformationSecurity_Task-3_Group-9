@@ -40,12 +40,12 @@ from web_utils import current_user_id, require_csrf
 
 access_bp = Blueprint("access", __name__)
 
-ACCESS_ERROR_MESSAGE = "Akses tidak tersedia atau sudah berakhir."
-PACKAGE_ERROR_MESSAGE = "Paket kunci atau password tidak dapat diverifikasi."
-LOCKED_ERROR_MESSAGE = "Terlalu banyak percobaan. Coba lagi dalam 15 menit."
-SERVER_ERROR_MESSAGE = "Data tidak dapat dibuka. Coba lagi nanti."
-REVOKE_ERROR_MESSAGE = "Akses tidak dapat dicabut atau sudah tidak tersedia."
-REVOKE_SERVER_ERROR_MESSAGE = "Akses gagal dicabut. Coba lagi nanti."
+ACCESS_ERROR_MESSAGE = "Access is unavailable or has ended."
+PACKAGE_ERROR_MESSAGE = "The key package or password could not be verified."
+LOCKED_ERROR_MESSAGE = "Too many attempts. Try again in 15 minutes."
+SERVER_ERROR_MESSAGE = "The data cannot be opened. Please try again later."
+REVOKE_ERROR_MESSAGE = "Access cannot be revoked or is no longer available."
+REVOKE_SERVER_ERROR_MESSAGE = "Access could not be revoked. Please try again later."
 
 INLINE_MIME_TYPES = {
     "image/jpeg",
@@ -247,7 +247,7 @@ def shared_with_me():
     except (sqlite3.Error, OSError):
         return _no_store(
             make_response(
-                "Data yang dibagikan tidak dapat dimuat. Coba lagi nanti.",
+                "Shared data cannot be loaded. Please try again later.",
                 503,
             )
         )
@@ -303,12 +303,12 @@ def open_shared(request_id, item_id):
     mode = request.form.get("mode", "download")
 
     if mode not in {"view", "download", "verify"}:
-        return _no_store(make_response("Mode tidak valid.", 400))
+        return _no_store(make_response("Invalid mode.", 400))
 
     if not package_text or not password:
         return _no_store(
             make_response(
-                "Key package dan password wajib diisi.",
+                "The key package and password are required.",
                 400,
             )
         )
@@ -379,7 +379,7 @@ def open_shared(request_id, item_id):
         ):
             return _no_store(
                 make_response(
-                    "File yang dibagikan bukan dokumen PDF.",
+                    "The shared file is not a PDF document.",
                     400,
                 )
             )

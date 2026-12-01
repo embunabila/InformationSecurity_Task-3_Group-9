@@ -215,8 +215,8 @@ class SignatureStructureTests(unittest.TestCase):
     def test_signing_statement_matches_contract(self):
         self.assertEqual(
             SIGNING_STATEMENT,
-            "Saya menyatakan dokumen ini saya serahkan dan isinya tidak "
-            "diubah setelah saya tanda tangani.",
+            "I declare that I submitted this document and that its contents "
+            "have not been changed since I signed it.",
         )
 
     def test_field_and_widget(self):

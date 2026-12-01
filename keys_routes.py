@@ -30,7 +30,7 @@ keys_bp = Blueprint("keys", __name__)
 
 
 VERIFICATION_ERROR_MESSAGE = (
-    "Paket kunci atau password tidak dapat diverifikasi."
+    "The key package or password could not be verified."
 )
 
 DUPLICATE_KEY_MESSAGE = (
@@ -219,7 +219,7 @@ _SIGNING_DUPLICATE_MESSAGE = (
 )
 
 _SIGNING_PASSWORD_ERROR_MESSAGE = (
-    "Password tidak dapat diverifikasi."
+    "The password could not be verified."
 )
 
 _SIGNING_SUCCESS_MESSAGE = (

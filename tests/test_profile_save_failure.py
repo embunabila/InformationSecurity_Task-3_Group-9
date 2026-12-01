@@ -200,7 +200,7 @@ class ProfileSaveFailureTests(unittest.TestCase):
         # diverifikasi, dan tidak boleh menimpa envelope yang ada.
         self.assertEqual(response.status_code, 503)
         self.assertIn(
-            "Data profil tidak dapat diverifikasi. Coba lagi nanti.",
+            "Profile data could not be verified. Please try again later.",
             response.get_data(as_text=True),
         )
         self.assertIn(

@@ -132,24 +132,24 @@ def validate_profile(form, today):
     age = None
 
     if not profile["name"]:
-        errors["name"] = "Nama wajib diisi."
+        errors["name"] = "Name is required."
     elif len(profile["name"]) > 100:
-        errors["name"] = "Nama maksimal 100 karakter."
+        errors["name"] = "Name must be at most 100 characters."
 
     birth_date_text = profile["birth_date"]
 
     if not birth_date_text:
-        errors["birth_date"] = "Tanggal lahir wajib diisi."
+        errors["birth_date"] = "Date of birth is required."
     elif not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", birth_date_text):
-        errors["birth_date"] = "Format tanggal lahir harus YYYY-MM-DD."
+        errors["birth_date"] = "Date of birth must use the YYYY-MM-DD format."
     else:
         try:
             birth_date = date.fromisoformat(birth_date_text)
         except ValueError:
-            errors["birth_date"] = "Tanggal lahir tidak valid."
+            errors["birth_date"] = "Date of birth is not valid."
         else:
             if birth_date > today:
-                errors["birth_date"] = "Tanggal lahir tidak boleh di masa depan."
+                errors["birth_date"] = "Date of birth cannot be in the future."
             else:
                 age = calculate_age(birth_date, today)
 
@@ -158,11 +158,11 @@ def validate_profile(form, today):
         "laki-laki",
         "tidak disebutkan",
     }:
-        errors["gender"] = "Pilih jenis kelamin yang tersedia."
+        errors["gender"] = "Choose one of the available gender options."
 
     for field, label in (
-        ("weight", "Berat badan"),
-        ("height", "Tinggi badan"),
+        ("weight", "Weight"),
+        ("height", "Height"),
     ):
         value = profile[field]
 
@@ -172,32 +172,32 @@ def validate_profile(form, today):
 
         # Bentuk angka desimal biasa, misalnya 60 atau 60.5.
         if not re.fullmatch(r"[0-9]+(?:\.[0-9]+)?", value):
-            errors[field] = f"{label} harus berupa angka positif."
+            errors[field] = f"{label} must be a positive number."
             continue
 
         try:
             number = Decimal(value)
         except InvalidOperation:
-            errors[field] = f"{label} tidak valid."
+            errors[field] = f"{label} is not valid."
         else:
             if not number.is_finite() or number <= 0:
-                errors[field] = f"{label} harus berupa angka positif."
+                errors[field] = f"{label} must be a positive number."
 
     phone = profile["phone"]
 
     if not phone:
-        errors["phone"] = "Nomor HP wajib diisi."
+        errors["phone"] = "Phone number is required."
     elif not re.fullmatch(r"[0-9]{1,20}", phone):
-        errors["phone"] = "Nomor HP harus 1–20 digit angka."
+        errors["phone"] = "Phone number must contain 1–20 digits."
 
     for field, label, max_length in (
-        ("emergency_contact", "Kontak darurat", 200),
-        ("allergies", "Alergi", 1000),
-        ("health_conditions", "Kondisi kesehatan", 1000),
-        ("routine_medication", "Obat rutin", 1000),
+        ("emergency_contact", "Emergency contact", 200),
+        ("allergies", "Allergies", 1000),
+        ("health_conditions", "Health conditions", 1000),
+        ("routine_medication", "Routine medication", 1000),
     ):
         if len(profile[field]) > max_length:
-            errors[field] = f"{label} maksimal {max_length} karakter."
+            errors[field] = f"{label} must be at most {max_length} characters."
         elif not profile[field]:
             profile[field] = None
 
@@ -210,7 +210,7 @@ def read_upload_file(uploaded_file):
         raise ValueError("Ukuran file maksimal 25 MiB.")
 
     if not file_bytes:
-        raise ValueError("File tidak boleh kosong.")
+        raise ValueError("The file must not be empty.")
 
     return file_bytes
 
@@ -229,7 +229,7 @@ def register():
             submitted_token,
             session["csrf_token"],
         ):
-            return "Form tidak valid. Muat ulang halaman dan coba lagi.", 400
+            return "Invalid form. Reload the page and try again.", 400
 
         username = request.form.get("username", "")
         password = request.form.get("password", "")
@@ -237,13 +237,13 @@ def register():
 
         if not USERNAME_PATTERN.fullmatch(username):
             error = (
-                "Username harus 3–30 karakter dan hanya boleh "
-                "berisi huruf kecil, angka, atau underscore."
+                "Username must be 3–30 characters and may only "
+                "contain lowercase letters, numbers, or underscores."
             )
         elif len(password) < 15:
             error = "Password minimal 15 karakter."
         elif password != confirm_password:
-            error = "Konfirmasi password tidak cocok."
+            error = "Password confirmation does not match."
         else:
             password_hash = generate_password_hash(
                 password,
@@ -254,7 +254,7 @@ def register():
                 create_user(username, password_hash)
             except sqlite3.IntegrityError as exc:
                 if exc.sqlite_errorcode == sqlite3.SQLITE_CONSTRAINT_UNIQUE:
-                    error = "Username sudah digunakan."
+                    error = "Username is already taken."
                 else:
                     raise
             else:
@@ -284,13 +284,13 @@ def login():
             submitted_token,
             session["csrf_token"],
         ):
-            return "Form tidak valid. Muat ulang halaman dan coba lagi.", 400
+            return "Invalid form. Reload the page and try again.", 400
 
         username = request.form.get("username", "")
         password = request.form.get("password", "")
 
         if not username or not password:
-            error = "Username dan password wajib diisi."
+            error = "Username and password are required."
         else:
             user = get_user_by_username(username)
 
@@ -343,7 +343,7 @@ def logout():
         expected_token is None
         or not hmac.compare_digest(submitted_token, expected_token)
     ):
-        return "Form tidak valid. Muat ulang halaman dan coba lagi.", 400
+        return "Invalid form. Reload the page and try again.", 400
 
     session.clear()
 
@@ -391,7 +391,7 @@ def decrypt_profile(envelopes, user_id):
     profile = json.loads(plaintext.decode("utf-8"))
 
     if not isinstance(profile, dict):
-        raise ValueError("Format profil tidak valid.")
+        raise ValueError("The profile format is not valid.")
 
     return profile
 
@@ -422,7 +422,7 @@ def health_profile():
     try:
         envelopes = get_health_profile_envelopes(user_id)
     except sqlite3.Error: 
-        return "Data profil tidak dapat diakses. Coba lagi nanti.", 503
+        return "Profile data cannot be accessed. Please try again later.", 503
 
     if envelopes is not None:
         try:
@@ -451,11 +451,11 @@ def health_profile():
             submitted_token.encode("utf-8"),
             session["csrf_token"].encode("utf-8"),
         ):
-            return "Form tidak valid. Muat ulang halaman dan coba lagi.", 400
+            return "Invalid form. Reload the page and try again.", 400
 
         if storage_error:
             response = app.make_response((
-                "Data profil tidak dapat diverifikasi. Coba lagi nanti.", 503
+                "Profile data could not be verified. Please try again later.", 503
             ))
             response.headers["Cache-Control"] = "no-store"
             return response
@@ -505,7 +505,7 @@ def upload_archive():
     try:
         user = get_user_by_id(user_id)
     except sqlite3.Error:
-        return "Akun tidak dapat diperiksa. Coba lagi nanti.", 503
+        return "Your account cannot be checked. Please try again later.", 503
 
     if user is None:
         session.clear()
@@ -521,16 +521,16 @@ def upload_archive():
             expected_token.encode("utf-8"),
         )
     ):
-        return "Form tidak valid. Muat ulang halaman dan coba lagi.", 400
+        return "Invalid form. Reload the page and try again.", 400
 
     category = request.form.get("category", "")
     uploaded_file = request.files.get("file")
 
     if category not in {"identity", "document", "video"}:
-        return "Kategori berkas tidak valid.", 400
+        return "The file category is not valid.", 400
 
     if uploaded_file is None or not uploaded_file.filename:
-        return "Pilih file yang ingin diunggah.", 400
+        return "Choose a file to upload.", 400
 
     try:
         file_bytes = read_upload_file(uploaded_file)
@@ -558,12 +558,12 @@ def upload_archive():
             for algorithm in ALGORITHMS
         }
     except ValueError:
-        return "Berkas tidak valid atau melebihi batas ukuran.", 400
+        return "The file is not valid or exceeds the size limit.", 400
 
     try:
         storage_names = write_envelope_set(envelopes)
     except (OSError, ValueError, TypeError):
-        return "Berkas tidak dapat disimpan. Coba lagi nanti.", 503
+        return "The file cannot be saved. Please try again later.", 503
 
     try:
         create_medical_file(
@@ -581,12 +581,12 @@ def upload_archive():
                 delete_envelope(storage_name)
             except (OSError, ValueError):
                 app.logger.error(
-                    "Gagal membersihkan file arsip setelah penyimpanan gagal."
+                    "Failed to clean up archive files after a failed save."
                 )
 
-        return "Berkas tidak dapat disimpan. Coba lagi nanti.", 503
+        return "The file cannot be saved. Please try again later.", 503
 
-    return "Berkas berhasil diunggah.", 201
+    return "File uploaded successfully.", 201
 
 @app.route("/archives/<file_id>/download", methods=["GET"])
 def download_archive(file_id):
@@ -598,7 +598,7 @@ def download_archive(file_id):
     try:
         user = get_user_by_id(user_id)
     except sqlite3.Error:
-        return "Akun tidak dapat diperiksa. Coba lagi nanti.", 503
+        return "Your account cannot be checked. Please try again later.", 503
 
     if user is None:
         session.clear()
@@ -613,15 +613,15 @@ def download_archive(file_id):
     }
 
     if algorithm not in storage_columns:
-        return "Algoritma tidak valid.", 400
+        return "The algorithm is not valid.", 400
 
     try:
         record = get_medical_file(file_id, user_id)
     except sqlite3.Error:
-        return "Arsip tidak dapat diakses. Coba lagi nanti.", 503
+        return "The archive cannot be accessed. Please try again later.", 503
 
     if record is None:
-        return "Arsip tidak ditemukan.", 404
+        return "Archive not found.", 404
 
     context = {
         "owner_id": user_id,
@@ -648,7 +648,7 @@ def download_archive(file_id):
             download_name=metadata["filename"],
         )
     except (OSError, InvalidEnvelopeError, ValueError, TypeError, KeyError):
-        return "Berkas tidak dapat dibuka atau diverifikasi.", 503
+        return "The file cannot be opened or verified.", 503
 
     response.headers["Cache-Control"] = "no-store"
     response.headers["X-Content-Type-Options"] = "nosniff"
@@ -671,7 +671,7 @@ def list_archives():
         records = get_medical_files_for_owner(user_id)
         signed_ids = get_signed_file_ids_for_owner(user_id)
     except sqlite3.Error:
-        return "Daftar arsip tidak dapat diakses.", 503
+        return "The archive list cannot be accessed.", 503
 
     archives = [
         {
@@ -698,7 +698,7 @@ def delete_archive(file_id):
     try:
         user = get_user_by_id(user_id)
     except sqlite3.Error:
-        return "Akun tidak dapat diperiksa.", 503
+        return "Your account cannot be checked. Please try again later.", 503
 
     if user is None:
         session.clear()
@@ -714,15 +714,15 @@ def delete_archive(file_id):
             expected_token.encode("utf-8"),
         )
     ):
-        return "Form tidak valid. Muat ulang halaman dan coba lagi.", 400
+        return "Invalid form. Reload the page and try again.", 400
 
     try:
         record = get_medical_file(file_id, user_id)
     except sqlite3.Error:
-        return "Arsip tidak dapat diakses.", 503
+        return "The archive cannot be accessed. Please try again later.", 503
 
     if record is None:
-        return "Arsip tidak ditemukan.", 404
+        return "Archive not found.", 404
 
     # Hapus semua salinan sebelum menghapus catatan database.
     try:
@@ -733,18 +733,18 @@ def delete_archive(file_id):
         ):
             delete_envelope(record[column])
     except (OSError, ValueError):
-        app.logger.error("Gagal menghapus salinan arsip.")
-        return "Arsip belum berhasil dihapus. Coba lagi nanti.", 503
+        app.logger.error("Failed to delete archive copies.")
+        return "The archive could not be deleted. Please try again later.", 503
 
     try:
         deleted = delete_medical_file_record(file_id, user_id)
     except sqlite3.Error:
-        return "Catatan arsip belum berhasil dihapus. Coba lagi nanti.", 503
+        return "The archive record could not be deleted. Please try again later.", 503
 
     if not deleted:
-        return "Arsip tidak ditemukan.", 404
+        return "Archive not found.", 404
 
-    return "Arsip berhasil dihapus.", 200
+    return "Archive deleted successfully.", 200
 
 if __name__ == "__main__":
     app.run()

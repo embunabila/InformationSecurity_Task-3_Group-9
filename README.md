@@ -8,7 +8,7 @@
 |---:|---|---|
 | 1 | Adelia Tanalina Yumna | 5025241078 |
 | 2 | Almira Nayla Felisitha | 5025241014 |
-| 3 | Embun Nabila Azzahra Rasendrya | 5025241009 |
+| 3 | Embun Nabila Rasendriya Az Zahra | 5025241009 |
 | 4 | Nuha Usama Okbah | 5025241005 |
 
 **Lecturer:** Dr. Baskoro Adi Pratomo, S.Kom., M.Kom., Ph.D.
@@ -167,8 +167,8 @@ Register an account, log in, and use dummy information to explore the applicatio
 ### Trying the PDF Signature Feature
 
 1. Log in and upload a dummy PDF in the **Identity** or **Document** category.
-2. Click **Tandatangani (PDF)** on that archive, or open **Sign Document** and choose the document. Enter your login password and confirm. A signing key is created automatically if you do not have one yet.
-3. A new archive named `<original name>-ttd.pdf` appears on the dashboard. Click **Verifikasi** on it to see the result.
+2. Click **Sign (PDF)** on that archive, or open **Sign Document** and choose the document. Enter your login password and confirm. A signing key is created automatically if you do not have one yet.
+3. A new archive named `<original name>-ttd.pdf` appears on the dashboard. Click **Verify** on it to see the result.
 4. Download the signed PDF and upload it on **Verify PDF**. Change the PDF afterwards (for example, add a comment in a PDF reader and save it) and verify it again to see the result change.
 5. To check the signature in Adobe Acrobat Reader, open the signed PDF and look at the **Signature Panel**. To trust the signer, download the certificate from **My keys** and add it to Adobe's trusted certificates.
 

@@ -331,7 +331,7 @@ class TestSignRoutes(unittest.TestCase):
 
         self.assertEqual(
             data["message"],
-            "Dokumen berhasil ditandatangani.",
+            "Document signed successfully.",
         )
 
         self.assertEqual(
@@ -352,7 +352,7 @@ class TestSignRoutes(unittest.TestCase):
 
         self.assertEqual(
             response.get_json()["error"],
-            "Password tidak dapat diverifikasi.",
+            "The password could not be verified.",
         )
 
     def test_post_sign_handles_key_locked_error(self):
@@ -368,7 +368,7 @@ class TestSignRoutes(unittest.TestCase):
 
         self.assertEqual(
             response.get_json()["error"],
-            "Terlalu banyak percobaan. Coba lagi dalam 15 menit.",
+            "Too many attempts. Try again in 15 minutes.",
         )
 
         self.assertEqual(
@@ -389,7 +389,7 @@ class TestSignRoutes(unittest.TestCase):
 
         self.assertEqual(
             response.get_json()["error"],
-            "Kunci tanda tangan Anda sudah kedaluwarsa. Medimo belum mendukung pembuatan kunci baru.",
+            "Your signing key has expired. Medimo does not support creating a new signing key yet.",
         )
 
     def test_post_sign_handles_already_signed_pdf(self):
@@ -405,7 +405,7 @@ class TestSignRoutes(unittest.TestCase):
 
         self.assertEqual(
             response.get_json()["error"],
-            "Dokumen ini sudah memiliki tanda tangan.",
+            "This document already has a signature.",
         )
 
     def test_post_sign_handles_invalid_pdf(self):
@@ -421,7 +421,7 @@ class TestSignRoutes(unittest.TestCase):
 
         self.assertEqual(
             response.get_json()["error"],
-            "Berkas bukan PDF yang valid atau terkunci password.",
+            "The file is not a valid PDF or is password-protected.",
         )
 
     def test_post_sign_handles_database_error(self):
@@ -462,7 +462,7 @@ class TestSignRoutes(unittest.TestCase):
 
         self.assertEqual(
             response.get_json()["error"],
-            "Dokumen tidak dapat ditandatangani. Coba lagi nanti.",
+            "The document could not be signed. Please try again later.",
         )
 
         self.assertEqual(

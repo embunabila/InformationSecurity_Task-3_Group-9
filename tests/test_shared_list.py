@@ -276,7 +276,7 @@ class SharedListTests(unittest.TestCase):
         page = response.get_data(as_text=True)
 
         # There is exactly one signed document in the test data.
-        self.assertEqual(page.count("Bertanda tangan"), 1)
+        self.assertEqual(page.count("Digitally signed"), 1)
         self.assertEqual(page.count("Verify signature"), 1)
 
         # Unsigned documents and videos remain visible.

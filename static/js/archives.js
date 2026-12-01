@@ -99,7 +99,7 @@
                         const sign = document.createElement('a');
 
                         sign.className = 'button primary';
-                        sign.textContent = 'Tandatangani (PDF)';
+                        sign.textContent = 'Sign (PDF)';
                         sign.href =
                             '/sign?file_id=' +
                             encodeURIComponent(archive.id);
@@ -111,7 +111,7 @@
                     const verify = document.createElement('a');
 
                     verify.className = 'button secondary';
-                    verify.textContent = 'Verifikasi';
+                    verify.textContent = 'Verify';
                     verify.href =
                         '/archives/' +
                         encodeURIComponent(archive.id) +

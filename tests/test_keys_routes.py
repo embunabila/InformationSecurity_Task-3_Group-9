@@ -356,7 +356,7 @@ class TestKeysRoutes(unittest.TestCase):
             self.assertEqual(response.status_code, 400)
 
             self.assertIn(
-                "Paket kunci atau password tidak dapat diverifikasi.",
+                "The key package or password could not be verified.",
                 response.get_data(as_text=True),
             )
 
@@ -376,7 +376,7 @@ class TestKeysRoutes(unittest.TestCase):
         self.assertEqual(response.status_code, 400)
 
         self.assertIn(
-            "Paket kunci atau password tidak dapat diverifikasi.",
+            "The key package or password could not be verified.",
             html,
         )
 

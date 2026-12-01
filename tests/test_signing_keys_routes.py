@@ -376,7 +376,7 @@ class TestSigningKeysRoutes(unittest.TestCase):
         )
 
         self.assertIn(
-            "Password tidak dapat diverifikasi.",
+            "The password could not be verified.",
             html,
         )
 
@@ -680,7 +680,7 @@ class TestSigningKeysRoutes(unittest.TestCase):
         )
 
         self.assertIn(
-            "Kunci tanda tangan Anda sudah kedaluwarsa.",
+            "Your signing key has expired.",
             html,
         )
 

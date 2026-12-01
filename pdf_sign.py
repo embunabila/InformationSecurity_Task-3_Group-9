@@ -23,8 +23,8 @@ from share_errors import AlreadySignedError, InvalidPdfError, KeyExpiredError
 
 
 SIGNING_STATEMENT = (
-    "Saya menyatakan dokumen ini saya serahkan dan isinya tidak diubah "
-    "setelah saya tanda tangani."
+    "I declare that I submitted this document and that its contents "
+    "have not been changed since I signed it."
 )
 
 CONTENTS_SIZE = 8192

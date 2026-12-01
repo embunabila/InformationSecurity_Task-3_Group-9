@@ -43,7 +43,7 @@ SERVER_ERROR_MESSAGE = (
     "Your requests could not be accessed. Please try again later."
 )
 
-ACCESS_ERROR_MESSAGE = "Akses tidak tersedia atau sudah berakhir."
+ACCESS_ERROR_MESSAGE = "Access is unavailable or has ended."
 SEND_ERROR_MESSAGE = (
     "The request could not be sent. Check the username and try again."
 )

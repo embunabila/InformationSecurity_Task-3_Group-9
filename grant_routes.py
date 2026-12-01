@@ -21,8 +21,8 @@ from web_utils import current_user_id
 
 grant_bp = Blueprint("grant", __name__)
 
-ACCESS_ERROR_MESSAGE = "Akses tidak tersedia atau sudah berakhir."
-PACKAGE_ERROR_MESSAGE = "Paket kunci tidak dapat dibuat. Coba lagi nanti."
+ACCESS_ERROR_MESSAGE = "Access is unavailable or has ended."
+PACKAGE_ERROR_MESSAGE = "The key package cannot be created. Please try again later."
 
 
 class _PackageUnavailable(Exception):

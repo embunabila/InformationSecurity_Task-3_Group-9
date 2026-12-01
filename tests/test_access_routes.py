@@ -248,7 +248,7 @@ class AccessRoutesTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 503)
         self.assertIn(
-            "Data tidak dapat dibuka.",
+            "The data cannot be opened.",
             response.get_data(as_text=True),
         )
         self.assertEqual(
@@ -442,7 +442,7 @@ class AccessRoutesTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 400)
         self.assertIn(
-            "bukan dokumen PDF",
+            "not a PDF document",
             response.get_data(as_text=True),
         )
 
@@ -569,7 +569,7 @@ class AccessRoutesTests(unittest.TestCase):
 
                 self.assertEqual(response.status_code, 400)
                 self.assertIn(
-                    "Paket kunci atau password tidak dapat diverifikasi.",
+                    "The key package or password could not be verified.",
                     response.get_data(as_text=True),
                 )
                 self.assertEqual(
@@ -587,7 +587,7 @@ class AccessRoutesTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 429)
         self.assertIn(
-            "Terlalu banyak percobaan.",
+            "Too many attempts.",
             response.get_data(as_text=True),
         )
 
@@ -601,7 +601,7 @@ class AccessRoutesTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 404)
         self.assertIn(
-            "Akses tidak tersedia atau sudah berakhir.",
+            "Access is unavailable or has ended.",
             response.get_data(as_text=True),
         )
 

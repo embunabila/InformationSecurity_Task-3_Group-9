@@ -60,7 +60,7 @@ def sign_page():
     except sqlite3.Error:
         return _no_store(
             current_app.make_response(
-                ("Daftar dokumen tidak dapat diakses. Coba lagi nanti.", 503)
+                ("The document list cannot be loaded. Please try again later.", 503)
             )
         )
 
@@ -99,7 +99,7 @@ def sign_document(file_id):
     try:
         user = get_user_by_id(user_id)
     except sqlite3.Error:
-        return _error("Akun tidak dapat diperiksa.", 503)
+        return _error("Your account cannot be checked. Please try again later.", 503)
 
     if user is None:
         session.clear()
@@ -117,7 +117,7 @@ def sign_document(file_id):
         )
     ):
         return _error(
-            "Form tidak valid. Muat ulang halaman dan coba lagi.",
+            "Invalid form. Reload the page and try again.",
             400,
         )
 
@@ -125,21 +125,21 @@ def sign_document(file_id):
     password = request.form.get("password", "")
 
     if not password:
-        return _error("Password signing wajib diisi.", 400)
+        return _error("The password is required.", 400)
 
     # 4. Verify archive ownership
     try:
         archive = get_medical_file(file_id, user_id)
     except sqlite3.Error:
-        return _error("Arsip tidak dapat diakses.", 503)
+        return _error("The archive cannot be accessed. Please try again later.", 503)
 
     if archive is None:
-        return _error("Arsip tidak ditemukan.", 404)
+        return _error("Archive not found.", 404)
 
     # 5. Reject unsupported category
     if archive["category"] not in {"identity", "document"}:
         return _error(
-            "Kategori video tidak dapat ditandatangani.",
+            "Video files cannot be signed.",
             400,
         )
 
@@ -154,52 +154,52 @@ def sign_document(file_id):
 
     except KeyLockedError:
         return _error(
-            "Terlalu banyak percobaan. Coba lagi dalam 15 menit.",
+            "Too many attempts. Try again in 15 minutes.",
             429,
         )
 
     except KeyUnlockError:
         return _error(
-            "Password tidak dapat diverifikasi.",
+            "The password could not be verified.",
             400,
         )
 
     except KeyExpiredError:
         return _error(
-            "Kunci tanda tangan Anda sudah kedaluwarsa. Medimo belum mendukung pembuatan kunci baru.",
+            "Your signing key has expired. Medimo does not support creating a new signing key yet.",
             400,
         )
 
     except AlreadySignedError:
         return _error(
-            "Dokumen ini sudah memiliki tanda tangan.",
+            "This document already has a signature.",
             409,
         )
 
     except InvalidPdfError:
         return _error(
-            "Berkas bukan PDF yang valid atau terkunci password.",
+            "The file is not a valid PDF or is password-protected.",
             400,
         )
 
     except sqlite3.Error:
         current_app.logger.exception("Document signing database error.")
         return _error(
-            "Dokumen tidak dapat ditandatangani. Coba lagi nanti.",
+            "The document could not be signed. Please try again later.",
             503,
         )
 
     except RuntimeError:
         current_app.logger.exception("Document signing internal error.")
         return _error(
-            "Dokumen tidak dapat ditandatangani. Coba lagi nanti.",
+            "The document could not be signed. Please try again later.",
             500,
         )
 
     except (ValueError, OSError):
         current_app.logger.exception("Document signing failed.")
         return _error(
-            "Dokumen tidak dapat ditandatangani. Coba lagi nanti.",
+            "The document could not be signed. Please try again later.",
             503,
         )
 
@@ -207,7 +207,7 @@ def sign_document(file_id):
     return _no_store(
         jsonify(
             {
-                "message": "Dokumen berhasil ditandatangani.",
+                "message": "Document signed successfully.",
                 "signed_file_id": signed_file_id,
             }
         )

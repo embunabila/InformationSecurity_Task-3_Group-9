@@ -159,7 +159,7 @@ class RequestRoutesTests(unittest.TestCase):
         ):
             html = self._page()
 
-        self.assertIn("Bertanda Tangan ✓", html)
+        self.assertIn("Digitally signed ✓", html)
 
     def test_owner_approves_request(self):
         request_id = self._pending_request()
@@ -208,7 +208,7 @@ class RequestRoutesTests(unittest.TestCase):
                         f"/requests/{request_id}/{action}",
                         data={"csrf_token": "test-token", "days": "7", "file_ids": FILE_ID},
                     )
-                    self.assertIn("Akses tidak tersedia atau sudah berakhir.", self._page())
+                    self.assertIn("Access is unavailable or has ended.", self._page())
                     self.assertEqual(self._status(request_id), "pending")
 
     def test_owner_rejects_request(self):
