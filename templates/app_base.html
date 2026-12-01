@@ -1,4 +1,3 @@
-
 {% extends "base.html" %}
 
 {% block body %}
@@ -42,7 +41,7 @@
 
       <a class="{% if request.path.startswith('/sign') %}active{% endif %}"
          href="/sign">
-        <span>✍</span> Sign Document
+        <span>✎</span> Sign Document
       </a>
 
       <a class="{% if request.path == '/verify' %}active{% endif %}"

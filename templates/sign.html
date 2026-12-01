@@ -1,4 +1,3 @@
-
 {% extends "app_base.html" %}
 
 {% block title %}Sign Document — Medimo{% endblock %}
@@ -19,7 +18,7 @@
 
     <div class="card panel sign-intro">
         <div class="profile-intro">
-            <span class="icon" aria-hidden="true">✍</span>
+            <span class="icon" aria-hidden="true">✎</span>
             <div>
                 <h2>Document signing</h2>
                 <p class="muted">
@@ -84,7 +83,7 @@
             </select>
 
             <div id="document-preview" class="sign-document">
-                <div class="empty-icon">📄</div>
+                <div class="empty-icon">▤</div>
                 <h3>No document selected</h3>
                 <p class="muted">
                     Select a document to see its details.
@@ -131,7 +130,7 @@
                 class="button primary"
                 id="sign-button"
             >
-                ✍ Sign document
+                ✎ Sign document
             </button>
 
         </form>
@@ -139,7 +138,7 @@
         {% else %}
 
         <div class="sign-document empty-state">
-            <div class="empty-icon">📂</div>
+            <div class="empty-icon">▢</div>
             <h3>No documents available</h3>
             <p class="muted">
                 Upload a document to your health archive before signing it.
@@ -291,7 +290,7 @@
 
         if (!select.value || !option) {
             preview.innerHTML = `
-                <div class="empty-icon">📄</div>
+                <div class="empty-icon">▤</div>
                 <h3>No document selected</h3>
                 <p class="muted">
                     Select a document to see its details.
@@ -308,7 +307,7 @@
 
         const icon = document.createElement("span");
         icon.className = "icon";
-        icon.textContent = "📄";
+        icon.textContent = "▤";
 
         const details = document.createElement("div");
 
@@ -430,7 +429,7 @@
             );
 
             button.disabled = false;
-            button.textContent = "✍ Sign document";
+            button.textContent = "✎ Sign document";
         }
     });
 })();
